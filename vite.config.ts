@@ -3,20 +3,38 @@ import { defineConfig, loadEnv } from 'vite';
 import fs from 'fs';
 import path from 'path';
 
-const IP_BLOCKS_BASE_PATH = '/Users/zob/src/country-ip-blocks/country';
+const IP_BLOCKS_LOCAL_PATH = path.resolve(process.cwd(), 'ipblocks');
+const IP_BLOCKS_EXTERNAL_PATH = '/Users/zob/src/country-ip-blocks/country';
 
 const loadCidrsFromFilesystem = (code, isIpv6 = false) => {
-  const file = isIpv6 ? 'ipv6-aggregated.txt' : 'ipv4-aggregated.txt';
-  const filePath = path.join(IP_BLOCKS_BASE_PATH, code.toLowerCase(), file);
+  const cc = code.toLowerCase();
 
-  try {
-    if (fs.existsSync(filePath)) {
-      const content = fs.readFileSync(filePath, 'utf-8');
+  // 1. Try local ipblocks folder (ipblocks/ipv4/ad.cidr)
+  const localSubdir = isIpv6 ? 'ipv6' : 'ipv4';
+  const localPath = path.join(IP_BLOCKS_LOCAL_PATH, localSubdir, `${cc}.cidr`);
+
+  if (fs.existsSync(localPath)) {
+    try {
+      const content = fs.readFileSync(localPath, 'utf-8');
       return content.split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+    } catch (err) {
+      console.error(`Error reading local CIDRs for ${code}:`, err);
     }
-  } catch (err) {
-    console.error(`Error loading CIDRs for ${code}:`, err);
   }
+
+  // 2. Try external country-ip-blocks (country/ad/ipv4-aggregated.txt)
+  const extFile = isIpv6 ? 'ipv6-aggregated.txt' : 'ipv4-aggregated.txt';
+  const extPath = path.join(IP_BLOCKS_EXTERNAL_PATH, cc, extFile);
+
+  if (fs.existsSync(extPath)) {
+    try {
+      const content = fs.readFileSync(extPath, 'utf-8');
+      return content.split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+    } catch (err) {
+      console.error(`Error reading external CIDRs for ${code}:`, err);
+    }
+  }
+
   return [];
 };
 
