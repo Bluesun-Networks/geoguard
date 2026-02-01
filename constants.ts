@@ -1,5 +1,36 @@
 
-import { Country } from './types.ts';
+import { Country, SpecialRange } from './types.ts';
+
+export const SPECIAL_RANGES: SpecialRange[] = [
+  {
+    name: 'RFC 1918 (Private)',
+    code: 'RFC1918',
+    cidrs: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
+  },
+  {
+    name: 'Loopback',
+    code: 'LOOPBACK',
+    cidrs: ['127.0.0.0/8'],
+    ipv6Cidrs: ['::1/128']
+  },
+  {
+    name: 'Carrier-Grade NAT',
+    code: 'CGNAT',
+    cidrs: ['100.64.0.0/10']
+  },
+  {
+    name: 'Link-Local',
+    code: 'LINKLOCAL',
+    cidrs: ['169.254.0.0/16'],
+    ipv6Cidrs: ['fe80::/10']
+  },
+  {
+    name: 'Multicast',
+    code: 'MULTICAST',
+    cidrs: ['224.0.0.0/4'],
+    ipv6Cidrs: ['ff00::/8']
+  }
+];
 
 export const CONTINENTS = [
   'Africa',

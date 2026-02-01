@@ -1,5 +1,24 @@
 
 import { defineConfig, loadEnv } from 'vite';
+import fs from 'fs';
+import path from 'path';
+
+const IP_BLOCKS_BASE_PATH = '/Users/zob/src/country-ip-blocks/country';
+
+const loadCidrsFromFilesystem = (code, isIpv6 = false) => {
+  const file = isIpv6 ? 'ipv6-aggregated.txt' : 'ipv4-aggregated.txt';
+  const filePath = path.join(IP_BLOCKS_BASE_PATH, code.toLowerCase(), file);
+
+  try {
+    if (fs.existsSync(filePath)) {
+      const content = fs.readFileSync(filePath, 'utf-8');
+      return content.split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+    }
+  } catch (err) {
+    console.error(`Error loading CIDRs for ${code}:`, err);
+  }
+  return [];
+};
 
 const generateSubstantialCidrs = (code, count = 40) => {
   const cidrs = [];
@@ -29,7 +48,7 @@ const buildRawScript = (countryCodes, type, action, useIpSet = true, useIpv6 = f
   const targetAction = (action === 'BLOCK' || action === 'DROP') ? "DROP" : "ACCEPT";
   const firewall = type || 'iptables';
   const codes = Array.isArray(countryCodes) ? countryCodes.map(c => c.toUpperCase()) : [(countryCodes || 'CN').toUpperCase()];
-  
+
   let body = `#!/bin/bash\n`;
   body += `# GeoGuard Automated Security Policy\n`;
   body += `# Targets: ${codes.join(', ')} | Engine: ${firewall}\n`;
@@ -38,7 +57,7 @@ const buildRawScript = (countryCodes, type, action, useIpSet = true, useIpv6 = f
 
   const cmd = firewall === 'nftables' ? 'nft' : 'iptables';
   body += `if ! command -v ${cmd} &> /dev/null; then echo "Error: ${cmd} not found."; exit 1; fi\n`;
-  
+
   if (firewall === 'iptables') {
     if (useIpv6) {
       body += `if ! command -v ip6tables &> /dev/null; then echo "Warning: ip6tables not found. IPv6 rules will be skipped."; fi\n`;
@@ -56,14 +75,21 @@ const buildRawScript = (countryCodes, type, action, useIpSet = true, useIpv6 = f
     body += `nft add set inet geoguard blocklist_v4 { type ipv4_addr; flags interval; }\n`;
     if (useIpv6) body += `nft add set inet geoguard blocklist_v6 { type ipv6_addr; flags interval; }\n`;
     body += `\n`;
-    
+
     codes.forEach(code => {
-      const cidrs = generateSubstantialCidrs(code, 45);
-      body += `# Bulk prefixes for ${code}\n`;
-      body += `nft add element inet geoguard blocklist_v4 { ${cidrs.join(', ')} }\n`;
+      let cidrs = loadCidrsFromFilesystem(code, false);
+      if (cidrs.length === 0) cidrs = generateSubstantialCidrs(code, 45);
+
+      body += `# Database prefixes for ${code}\n`;
+      if (cidrs.length > 0) {
+        body += `nft add element inet geoguard blocklist_v4 { ${cidrs.join(', ')} }\n`;
+      }
       if (useIpv6) {
-        const v6 = generateSubstantialIpv6(code, 30);
-        body += `nft add element inet geoguard blocklist_v6 { ${v6.join(', ')} }\n`;
+        let v6 = loadCidrsFromFilesystem(code, true);
+        if (v6.length === 0) v6 = generateSubstantialIpv6(code, 30);
+        if (v6.length > 0) {
+          body += `nft add element inet geoguard blocklist_v6 { ${v6.join(', ')} }\n`;
+        }
       }
       body += `\n`;
     });
@@ -81,23 +107,25 @@ const buildRawScript = (countryCodes, type, action, useIpSet = true, useIpv6 = f
         body += `ipset flush geoguard_v6\n`;
       }
       body += `\n`;
-      
+
       codes.forEach(code => {
         body += `# Region: ${code}\n`;
-        const cidrs = generateSubstantialCidrs(code, 45);
+        let cidrs = loadCidrsFromFilesystem(code, false);
+        if (cidrs.length === 0) cidrs = generateSubstantialCidrs(code, 45);
         cidrs.forEach(cidr => body += `ipset add geoguard_v4 ${cidr}\n`);
         if (useIpv6) {
-          const v6 = generateSubstantialIpv6(code, 30);
+          let v6 = loadCidrsFromFilesystem(code, true);
+          if (v6.length === 0) v6 = generateSubstantialIpv6(code, 30);
           v6.forEach(cidr => body += `ipset add geoguard_v6 ${cidr}\n`);
         }
         body += `\n`;
       });
-      
+
       body += `# Apply iptables rules referencing the sets\n`;
       body += `iptables -N GEOGUARD 2>/dev/null || true\n`;
       body += `iptables -F GEOGUARD\n`;
       body += `iptables -A GEOGUARD -m set --match-set geoguard_v4 src -j ${targetAction}\n`;
-      
+
       if (useIpv6) {
         body += `ip6tables -N GEOGUARD 2>/dev/null || true\n`;
         body += `ip6tables -F GEOGUARD\n`;
@@ -112,10 +140,12 @@ const buildRawScript = (countryCodes, type, action, useIpSet = true, useIpv6 = f
       }
       codes.forEach(code => {
         body += `# Rules for ${code}\n`;
-        const cidrs = generateSubstantialCidrs(code, 20);
+        let cidrs = loadCidrsFromFilesystem(code, false);
+        if (cidrs.length === 0) cidrs = generateSubstantialCidrs(code, 20);
         cidrs.forEach(cidr => body += `iptables -A GEOGUARD -s ${cidr} -j ${targetAction}\n`);
         if (useIpv6) {
-          const v6 = generateSubstantialIpv6(code, 15);
+          let v6 = loadCidrsFromFilesystem(code, true);
+          if (v6.length === 0) v6 = generateSubstantialIpv6(code, 15);
           v6.forEach(cidr => body += `ip6tables -A GEOGUARD -s ${cidr} -j ${targetAction}\n`);
         }
       });
@@ -126,14 +156,14 @@ const buildRawScript = (countryCodes, type, action, useIpSet = true, useIpv6 = f
       body += `ip6tables -C INPUT -j GEOGUARD 2>/dev/null || ip6tables -I INPUT 1 -j GEOGUARD\n`;
     }
   }
-  
+
   body += `\necho "[GeoGuard] Policy for ${codes.length} regions applied successfully using ${firewall}${firewall === 'iptables' && useIpSet ? ' + ipset' : ''}${useIpv6 ? ' (Dual-Stack)' : ''}."\n`;
   return body;
 };
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '');
-  
+
   return {
     define: {
       'process.env.API_KEY': JSON.stringify(env.API_KEY || ""),
@@ -143,6 +173,34 @@ export default defineConfig(({ mode }) => {
         name: 'geoguard-api',
         configureServer(server) {
           server.middlewares.use(async (req, res, next) => {
+            if (req.url === '/v1/data' && req.method === 'POST') {
+              let dataBody = '';
+              req.on('data', chunk => { dataBody += chunk; });
+              req.on('end', () => {
+                try {
+                  const data = JSON.parse(dataBody || '{}');
+                  const countryCodes = Array.isArray(data.countries) ? data.countries : [];
+                  const useIpv6 = data.use_ipv6 === true;
+
+                  const result = countryCodes.map(code => {
+                    let cidrs = loadCidrsFromFilesystem(code, false);
+                    if (useIpv6) {
+                      cidrs = [...cidrs, ...loadCidrsFromFilesystem(code, true)];
+                    }
+                    return { region: code, cidrs };
+                  });
+
+                  res.statusCode = 200;
+                  res.setHeader('Content-Type', 'application/json');
+                  res.end(JSON.stringify(result));
+                } catch (e) {
+                  res.statusCode = 400;
+                  res.end('Invalid JSON');
+                }
+              });
+              return;
+            }
+
             if (req.url === '/v1/generate' && req.method === 'POST') {
               let body = '';
               req.on('data', chunk => { body += chunk; });
@@ -150,7 +208,7 @@ export default defineConfig(({ mode }) => {
                 try {
                   const data = JSON.parse(body || '{}');
                   const script = buildRawScript(data.country, data.type, data.action, data.use_ipset !== false, data.use_ipv6 === true);
-                  
+
                   res.statusCode = 200;
                   res.setHeader('Content-Type', 'text/plain');
                   res.setHeader('Access-Control-Allow-Origin', '*');

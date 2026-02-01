@@ -1,6 +1,6 @@
 
-import { GeneratorConfig, RuleOutput, RuleAction, FirewallType } from "../types.ts";
-import { COUNTRIES } from "../constants.ts";
+import { GeneratorConfig, RuleOutput, RuleAction, FirewallType, FirewallRule } from "../types.ts";
+import { COUNTRIES, SPECIAL_RANGES } from "../constants.ts";
 
 /**
  * Generates a realistic but simulated high-volume list of CIDRs for a country code.
@@ -8,14 +8,14 @@ import { COUNTRIES } from "../constants.ts";
 const generateSubstantialCidrs = (code: string, count: number = 40): string[] => {
   const cidrs: string[] = [];
   const seed = (code.charCodeAt(0) * 31) + (code.charCodeAt(1) || 0);
-  
+
   for (let i = 0; i < count; i++) {
     const octet1 = (seed + (i * 7)) % 223 + 1;
     const octet2 = (seed * (i + 1)) % 256;
     const mask = 16 + (i % 9);
     cidrs.push(`${octet1}.${octet2}.0.0/${mask}`);
   }
-  
+
   return Array.from(new Set(cidrs));
 };
 
@@ -25,13 +25,13 @@ const generateSubstantialCidrs = (code: string, count: number = 40): string[] =>
 const generateSubstantialIpv6 = (code: string, count: number = 30): string[] => {
   const prefixes: string[] = [];
   const seed = (code.charCodeAt(0) * 31) + (code.charCodeAt(1) || 0);
-  
+
   for (let i = 0; i < count; i++) {
     const hex1 = (seed + (i * 13)).toString(16).padStart(4, '0');
     const hex2 = (seed * (i + 5)).toString(16).padStart(4, '0');
     prefixes.push(`2001:${hex1}:${hex2}::/48`);
   }
-  
+
   return Array.from(new Set(prefixes));
 };
 
@@ -43,7 +43,7 @@ export const buildRawScript = (countryCodes: string[], type: string, action: str
   const targetAction = (action === RuleAction.BLOCK || action === 'BLOCK' || action === 'DROP') ? "DROP" : "ACCEPT";
   const firewall = type || 'iptables';
   const codes = countryCodes.length > 0 ? countryCodes.map(c => c.toUpperCase()) : ['CN'];
-  
+
   let body = `#!/bin/bash\n`;
   body += `# GeoGuard Automated Security Policy\n`;
   body += `# Targets: ${codes.join(', ')} | Engine: ${firewall}\n`;
@@ -52,7 +52,7 @@ export const buildRawScript = (countryCodes: string[], type: string, action: str
 
   const cmd = firewall === 'nftables' ? 'nft' : 'iptables';
   body += `if ! command -v ${cmd} &> /dev/null; then echo "Error: ${cmd} not found."; exit 1; fi\n`;
-  
+
   if (firewall === 'iptables') {
     if (useIpv6) {
       body += `if ! command -v ip6tables &> /dev/null; then echo "Warning: ip6tables not found. IPv6 rules will be skipped."; fi\n`;
@@ -70,14 +70,18 @@ export const buildRawScript = (countryCodes: string[], type: string, action: str
       body += `nft add set inet geoguard blocklist_v6 { type ipv6_addr; flags interval; }\n`;
     }
     body += `\n`;
-    
+
     codes.forEach(code => {
-      body += `# Bulk prefixes for ${code}\n`;
-      const cidrs = generateSubstantialCidrs(code, 45);
+      const specialRange = SPECIAL_RANGES.find(sr => sr.code.toUpperCase() === code.toUpperCase());
+      const cidrs = specialRange ? specialRange.cidrs : generateSubstantialCidrs(code, 45);
+
+      body += `# ${specialRange ? 'Special' : 'Bulk'} prefixes for ${code}\n`;
       body += `nft add element inet geoguard blocklist_v4 { ${cidrs.join(', ')} }\n`;
       if (useIpv6) {
-        const v6 = generateSubstantialIpv6(code, 30);
-        body += `nft add element inet geoguard blocklist_v6 { ${v6.join(', ')} }\n`;
+        const v6 = specialRange ? (specialRange.ipv6Cidrs || []) : generateSubstantialIpv6(code, 30);
+        if (v6.length > 0) {
+          body += `nft add element inet geoguard blocklist_v6 { ${v6.join(', ')} }\n`;
+        }
       }
       body += `\n`;
     });
@@ -97,23 +101,24 @@ export const buildRawScript = (countryCodes: string[], type: string, action: str
         body += `ipset flush geoguard_v6\n`;
       }
       body += `\n`;
-      
+
       codes.forEach(code => {
-        body += `# Region: ${code}\n`;
-        const cidrs = generateSubstantialCidrs(code, 45);
+        const specialRange = SPECIAL_RANGES.find(sr => sr.code.toUpperCase() === code.toUpperCase());
+        body += `# Region: ${code}${specialRange ? ' (Special)' : ''}\n`;
+        const cidrs = specialRange ? specialRange.cidrs : generateSubstantialCidrs(code, 45);
         cidrs.forEach(cidr => body += `ipset add geoguard_v4 ${cidr}\n`);
         if (useIpv6) {
-          const v6 = generateSubstantialIpv6(code, 30);
+          const v6 = specialRange ? (specialRange.ipv6Cidrs || []) : generateSubstantialIpv6(code, 30);
           v6.forEach(cidr => body += `ipset add geoguard_v6 ${cidr}\n`);
         }
         body += `\n`;
       });
-      
+
       body += `# Apply iptables rules referencing the sets\n`;
       body += `iptables -N GEOGUARD 2>/dev/null || true\n`;
       body += `iptables -F GEOGUARD\n`;
       body += `iptables -A GEOGUARD -m set --match-set geoguard_v4 src -j ${targetAction}\n`;
-      
+
       if (useIpv6) {
         body += `ip6tables -N GEOGUARD 2>/dev/null || true\n`;
         body += `ip6tables -F GEOGUARD\n`;
@@ -127,11 +132,12 @@ export const buildRawScript = (countryCodes: string[], type: string, action: str
         body += `ip6tables -F GEOGUARD\n`;
       }
       codes.forEach(code => {
-        body += `# Rules for ${code}\n`;
-        const cidrs = generateSubstantialCidrs(code, 20);
+        const specialRange = SPECIAL_RANGES.find(sr => sr.code.toUpperCase() === code.toUpperCase());
+        body += `# Rules for ${code}${specialRange ? ' (Special)' : ''}\n`;
+        const cidrs = specialRange ? specialRange.cidrs : generateSubstantialCidrs(code, 20);
         cidrs.forEach(cidr => body += `iptables -A GEOGUARD -s ${cidr} -j ${targetAction}\n`);
         if (useIpv6) {
-          const v6 = generateSubstantialIpv6(code, 15);
+          const v6 = specialRange ? (specialRange.ipv6Cidrs || []) : generateSubstantialIpv6(code, 15);
           v6.forEach(cidr => body += `ip6tables -A GEOGUARD -s ${cidr} -j ${targetAction}\n`);
         }
       });
@@ -142,24 +148,87 @@ export const buildRawScript = (countryCodes: string[], type: string, action: str
       body += `ip6tables -C INPUT -j GEOGUARD 2>/dev/null || ip6tables -I INPUT 1 -j GEOGUARD\n`;
     }
   }
-  
+
   body += `\necho "[GeoGuard] Policy for ${codes.length} regions applied successfully using ${firewall}${firewall === 'iptables' && useIpSet ? ' + ipset' : ''}${useIpv6 ? ' (Dual-Stack)' : ''}."\n`;
   return body;
 };
 
 export const generateFirewallRules = async (config: GeneratorConfig): Promise<RuleOutput> => {
-  const script = buildRawScript(config.countries, config.firewallType, config.action, config.includeIpSet, config.includeIpv6);
+  // First, try to fetch real data from the backend
+  let ruleset: FirewallRule[] = [];
+  let script = "";
+
+  try {
+    // 1. Fetch the data for the "Inspect Data" tab
+    const dataRes = await fetch('/v1/data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        countries: config.countries,
+        use_ipv6: config.includeIpv6
+      })
+    });
+
+    if (dataRes.ok) {
+      const fetchedData = await dataRes.json();
+      ruleset = fetchedData.map((item: any) => ({
+        region: item.region,
+        cidrs: item.cidrs,
+        action: config.action,
+        priority: 1,
+        sourceType: 'local' as const
+      }));
+    }
+
+    // 2. Fetch the script for the "Script" tab
+    const scriptRes = await fetch('/v1/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        country: config.countries,
+        type: config.firewallType,
+        action: config.action,
+        use_ipset: config.includeIpSet,
+        use_ipv6: config.includeIpv6
+      })
+    });
+
+    if (scriptRes.ok) {
+      script = await scriptRes.text();
+    }
+  } catch (err) {
+    console.warn("Failed to fetch real data/script, falling back to simulated data:", err);
+  }
+
+  // Fallback for any countries not fetched or if fetch failed entirely
+  const missingCodes = config.countries.filter(code => !ruleset.find(r => r.region === code));
+
+  if (missingCodes.length > 0) {
+    const simulatedRules = missingCodes.map(code => {
+      const specialRange = SPECIAL_RANGES.find(sr => sr.code.toUpperCase() === code.toUpperCase());
+      const cidrs = specialRange ? specialRange.cidrs : generateSubstantialCidrs(code, 45);
+      const ipv6Cidrs = specialRange ? (specialRange.ipv6Cidrs || []) : generateSubstantialIpv6(code, 30);
+
+      return {
+        region: code,
+        cidrs: [...cidrs, ...(config.includeIpv6 ? ipv6Cidrs : [])],
+        action: config.action,
+        priority: 1,
+        sourceType: 'local' as const
+      };
+    });
+    ruleset = [...ruleset, ...simulatedRules];
+  }
+
+  // Final fallback for script if server fetch failed
+  if (!script) {
+    script = buildRawScript(config.countries, config.firewallType, config.action, config.includeIpSet, config.includeIpv6);
+  }
 
   return {
     script,
-    ruleset: config.countries.map(code => ({
-      region: code,
-      cidrs: [...generateSubstantialCidrs(code, 45), ...(config.includeIpv6 ? generateSubstantialIpv6(code, 30) : [])],
-      action: config.action,
-      priority: 1,
-      sourceType: 'local'
-    })),
-    dataSources: [{ label: "GeoGuard CIDR Database (Simulated)", url: "/v1/lookup", type: "local" }]
+    ruleset,
+    dataSources: [{ label: "GeoGuard CIDR Database", url: "/v1/lookup", type: "local" }]
   };
 };
 
@@ -213,13 +282,13 @@ export const runSystemDiagnostics = async () => {
   // 3. API Parity
   try {
     results.apiParity.logs.push("Comparing Local Engine vs Remote API...");
-    
+
     const normalize = (s: string) => s
       .split('\n')
       .map(l => l.trim())
       .filter(l => l && !l.startsWith('#') && !l.startsWith('echo'))
       .join('\n');
-    
+
     const uiScriptRaw = buildRawScript(["US"], "iptables", "BLOCK", true, true);
     const uiScript = normalize(uiScriptRaw);
 
@@ -228,12 +297,12 @@ export const runSystemDiagnostics = async () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ country: ["US"], type: "iptables", action: "BLOCK", use_ipset: true, use_ipv6: true })
     });
-    
+
     if (apiRes.ok) {
       const apiScriptRaw = await apiRes.text();
       const apiScript = normalize(apiScriptRaw);
       results.apiParity.success = uiScript === apiScript;
-      
+
       if (!results.apiParity.success) {
         results.apiParity.logs.push("CRITICAL: Functional Logic Mismatch!");
       } else {

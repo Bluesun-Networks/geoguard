@@ -18,6 +18,13 @@ export interface Country {
   continent: string;
 }
 
+export interface SpecialRange {
+  name: string;
+  code: string;
+  cidrs: string[];
+  ipv6Cidrs?: string[];
+}
+
 export interface IPSet {
   id: string;
   name: string;
