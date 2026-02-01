@@ -5,7 +5,7 @@ import CountrySelector from './CountrySelector.tsx';
 import WorldMap from './WorldMap.tsx';
 import { generateFirewallRules } from '../services/geminiService.ts';
 import { COUNTRIES } from '../constants.ts';
-import { Terminal, Copy, ShieldCheck, ListFilter, Zap, RotateCcw, Check, Info, Loader2, FileCode, Search, Cpu, Globe } from 'lucide-react';
+import { Terminal, Copy, ShieldCheck, ListFilter, Zap, RotateCcw, Check, Info, Loader2, FileCode, Search, Cpu, Globe, Download } from 'lucide-react';
 
 // Simple cookie helpers
 const setCookie = (name: string, value: string, days = 7) => {
@@ -133,6 +133,19 @@ const Generator: React.FC = () => {
     }
   };
 
+  const handleDownload = () => {
+    if (!result) return;
+    const blob = new Blob([result.script], { type: 'text/x-shellscript' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'geoguard-policy.sh';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-8 animate-in fade-in duration-700">
       <WorldMap selectedCountries={config.countries} onToggleCountry={handleToggleCountry} />
@@ -251,8 +264,19 @@ const Generator: React.FC = () => {
               <div className="flex-1 overflow-auto bg-[#020617] p-6 custom-scrollbar relative">
                 {activeTab === 'script' && (
                   <div className="space-y-4">
-                    <div className="absolute top-4 right-4 z-10">
-                      <button onClick={() => copyText(result.script)} className="p-2 bg-slate-800/80 hover:bg-slate-700 rounded-lg text-white transition-all">
+                    <div className="absolute top-4 right-4 z-10 flex gap-2">
+                      <button
+                        onClick={handleDownload}
+                        title="Download .sh File"
+                        className="p-2 bg-slate-800/80 hover:bg-slate-700 rounded-lg text-white transition-all"
+                      >
+                        <Download size={16} />
+                      </button>
+                      <button
+                        onClick={() => copyText(result.script)}
+                        title="Copy to Clipboard"
+                        className="p-2 bg-slate-800/80 hover:bg-slate-700 rounded-lg text-white transition-all"
+                      >
                         {copied ? <Check size={16} className="text-emerald-400" /> : <Copy size={16} />}
                       </button>
                     </div>
