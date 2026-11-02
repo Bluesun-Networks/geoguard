@@ -14,16 +14,29 @@ View your app in AI Studio: https://ai.studio/apps/drive/1ch5lH_iD6POWnck3-NYhml
 
 ## Run Locally
 
-**Prerequisites:**  Node.js
+**Prerequisites:** Bun 1.4.4 and Node.js 24.22.2 (Node 24 supported).
+Versions are pinned in `.bun-version` and `.node-version`.
+Bun manages dependencies and runs tasks; Node runs the production server.
 
+1. Install dependencies: `bun install --frozen-lockfile`.
+2. Start development: `bun run dev`.
+3. Check types: `bun run typecheck`.
+4. Build production assets: `bun run build`.
+5. Start production: `bun run start` (port 3000; override with `PORT`).
 
-1. Install dependencies:
-   `pnpm install && pnpm approve-builds`
-   Clone https://github.com/mkorthof/ipset-country and re-arrange it by running the process.sh script
-   Select the things to approve and then answer yes.
-2. ## not needed: Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+Run `bun run smoke` after building to check production startup, the UI,
+and both API endpoints. `bun run smoke:dev` checks the development server.
+These checks use built-in loopback ranges and never apply firewall rules.
+CI runs frozen installation, typechecking, build, and both smoke checks.
+
+No dependency lifecycle scripts need approval for this baseline. Bun blocks
+`@google/genai`'s no-op preinstall and `protobufjs`'s compatibility-warning
+postinstall; both were reviewed and remain untrusted.
+
+Country-data import and policy correctness are still being repaired in
+[PLAN.md](PLAN.md). The current data script and hardcoded paths require
+further work; do not treat generated policies as deployment-ready until
+the release checks in that plan pass.
 
 
 <div align="center">

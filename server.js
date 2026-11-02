@@ -1,7 +1,11 @@
 
-const http = require('http');
-const fs = require('fs');
-const path = require('path');
+import { SPECIAL_RANGES } from './services/specialRanges.js';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const PORT = process.env.PORT || 3000;
 
@@ -18,28 +22,6 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
-const SPECIAL_RANGES = {
-  'RFC1918': {
-    cidrs: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'],
-    ipv6: []
-  },
-  'LOOPBACK': {
-    cidrs: ['127.0.0.0/8'],
-    ipv6: ['::1/128']
-  },
-  'CGNAT': {
-    cidrs: ['100.64.0.0/10'],
-    ipv6: []
-  },
-  'LINKLOCAL': {
-    cidrs: ['169.254.0.0/16'],
-    ipv6: ['fe80::/10']
-  },
-  'MULTICAST': {
-    cidrs: ['224.0.0.0/4'],
-    ipv6: ['ff00::/8']
-  }
-};
 
 const IP_BLOCKS_BASE_PATH = '/Users/zob/src/country-ip-blocks/country';
 

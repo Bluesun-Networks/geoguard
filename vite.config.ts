@@ -1,3 +1,4 @@
+import { SPECIAL_RANGES } from './services/specialRanges.js';
 
 import { defineConfig, loadEnv } from 'vite';
 import fs from 'fs';
@@ -7,6 +8,9 @@ const IP_BLOCKS_LOCAL_PATH = path.resolve(process.cwd(), 'ipblocks');
 const IP_BLOCKS_EXTERNAL_PATH = '/Users/zob/src/country-ip-blocks/country';
 
 const loadCidrsFromFilesystem = (code, isIpv6 = false) => {
+  const special = SPECIAL_RANGES[code.toUpperCase()];
+  if (special) return isIpv6 ? special.ipv6 : special.cidrs;
+
   const cc = code.toLowerCase();
 
   // 1. Try local ipblocks folder (ipblocks/ipv4/ad.cidr)
@@ -225,7 +229,7 @@ export default defineConfig(({ mode }) => {
               req.on('end', () => {
                 try {
                   const data = JSON.parse(body || '{}');
-                  const script = buildRawScript(data.country, data.type, data.action, data.use_ipset !== false, data.use_ipv6 === true);
+                  const script = buildRawScript(data.country || data.countries, data.type, data.action, data.use_ipset !== false, data.use_ipv6 === true);
 
                   res.statusCode = 200;
                   res.setHeader('Content-Type', 'text/plain');
