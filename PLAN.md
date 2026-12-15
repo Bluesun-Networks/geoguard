@@ -1,21 +1,33 @@
 # GeoGuard project plan
 
-Created: October 31, 2026
+Created October 31, 2026 · Reviewed December 15, 2026
 
 ## Objective
 
 Make GeoGuard reliably generate valid firewall policies from verified country IP data, with consistent behavior in development, production, the UI, and the API. Complete correctness and deployment fixes before major dependency upgrades.
 
-## Review baseline
+## Current status and priorities
 
-- `npm start` fails because `server.js` uses CommonJS in an ES-module package.
-- Generated nftables output fails Bash syntax validation.
-- Missing country data silently produces simulated CIDRs.
-- Unvalidated country input can introduce executable lines into generated scripts.
-- Unsupported firewall choices produce output that reports success without rules.
-- Development, production, and browser fallback maintain separate generators.
-- No lockfile, automated test scripts, or CI workflow is committed.
-- A full build and dependency vulnerability audit have not been verified because dependencies were not installed during the review.
+Preserve the existing IPv4 and IPv6 iptables workflow. The maintainer uses it
+with real country data. Git ignores `ipblocks/`, so a clean checkout alone
+cannot tell us which data a deployed instance uses.
+
+| Engine | Evidence from generation tests | Next step |
+| --- | --- | --- |
+| iptables with ipset | The development API loaded both supplied IPv4 and IPv6 prefixes. The script passed `bash -n`. | Capture this behavior in regression tests, including the direct-rule variant without ipset. |
+| nftables | Both supplied prefixes appeared in the output, but `bash -n` rejected the unquoted set declaration. | Fix rendering and validate the configuration with nftables before enabling it for deployment. |
+| eBPF, ebtables, IPFW | Each returned HTTP 200 and a script that reported success without generating rules. | Hide these options and reject API requests for them. Consider each engine separately if there is demand. |
+
+These checks examined generated text. No firewall rules were applied.
+The production server at `246213f` still reads a hardcoded macOS directory
+and missed a fixture that development loaded from `ipblocks/`. With no
+US dataset, the data endpoint returned an empty list while dual-stack
+ipset generation emitted 45 synthetic IPv4 and 30 synthetic IPv6 entries.
+
+Start with regression fixtures for the working iptables path. Then remove
+silent substitution, align the data loaders, and reject unsupported engines.
+Repair nftables before expanding engine support. Add tests alongside each
+fix and use Phase 4 to verify the complete workflow.
 
 ## Phase 1 — Restore a working baseline
 
@@ -40,7 +52,10 @@ these checks. Shared special ranges and the plural `countries` request
 field now work in development; full generator parity remains Phase 3.
 The reviewed dependency lifecycle scripts remain blocked.
 
-## Phase 2 — Validate inputs and use verified data
+## Phase 2 — Protect the iptables workflow and validate data
+
+- [ ] Add deterministic country and special-range fixtures. For IPv4-only and dual-stack iptables, assert exact membership with ipset enabled and disabled.
+- [ ] Hide eBPF, ebtables, and IPFW in the UI and reject unsupported engines in both APIs. Reject stale saved selections before generation.
 
 - [ ] Define a shared request schema: supported engines, actions, known country codes, special ranges, booleans, and explicit empty-selection behavior.
 - [ ] Reject unknown values, malformed payloads, invalid types, excessive request sizes, and oversized selections with clear API errors.
@@ -55,7 +70,8 @@ The reviewed dependency lifecycle scripts remain blocked.
 Acceptance criteria:
 
 - Country inputs containing newlines, shell syntax, or path traversal are rejected.
-- Missing data returns an error and produces no executable policy.
+- Missing data for any requested country or address family returns an error and produces no executable policy. Cover the case where only IPv6 is missing.
+- Unsupported engines return a clear 4xx response with no script. The browser displays the error without generating a fallback.
 - A fresh data import works with a destination containing spaces.
 - Dataset identity and freshness are visible to the user.
 
@@ -64,7 +80,6 @@ Acceptance criteria:
 - [ ] Extract one shared data-loading and generation layer, called by both Vite middleware and the production server.
 - [ ] Make the UI consume that implementation through the API; remove its independent deployable-script fallback.
 - [ ] Derive the Script and Inspect Data views from the same validated policy data.
-- [ ] Support only iptables and nftables until other engines are implemented and tested; remove unsupported options and reject them in the API.
 - [ ] Centralize special ranges and apply them consistently in both environments.
 - [ ] Generate nftables configuration for `nft -f`, with correct interval handling and deduplication/normalization of overlapping ranges.
 - [ ] Define ALLOW behavior explicitly, including how it interacts with existing chains and default policies; label it accurately in the UI.
@@ -83,12 +98,13 @@ Acceptance criteria:
 
 ## Phase 4 — Add regression checks and CI
 
-- [ ] Add deterministic fixtures for country data and special ranges.
+- [ ] Run the Phase 2 fixtures against development and production and compare both API responses with the UI output.
 - [ ] Add meaningful tests for request validation, missing data, CIDR validation, shell injection, supported engines, policy parity, and application failures.
 - [ ] Test firewall behavior in isolated Linux containers or network namespaces; never apply generated policies to the developer or CI host firewall.
 - [ ] Replace diagnostics that compare simulated output with checks against the shared implementation and known fixture expectations.
 - [ ] Add test and lint scripts, alongside typechecking and build checks.
-- [ ] Add CI for frozen installation, typecheck, lint, tests, build, and a production server smoke test.
+- [x] Run frozen installation, typecheck, build, and development and production smoke checks in CI.
+- [ ] Extend CI with lint, regression tests, and isolated firewall checks.
 - [ ] Audit the resolved dependency tree; address actionable vulnerabilities and document any remaining exceptions.
 
 Acceptance criteria:
@@ -141,6 +157,21 @@ Acceptance criteria:
 - README instructions work from a clean checkout through production startup.
 - UI controls correspond to implemented behavior, with actionable failure messages.
 - Requirements, API examples, diagnostics, and generated output agree.
+
+## Validation before a direct push to main
+
+Run the baseline checks on the exact revision being pushed, using the
+versions in `.node-version` and `.bun-version`. Run any additional checks
+relevant to the change. Push directly to `origin/main` after validation
+passes. CI repeats the baseline on push.
+
+```sh
+bun install --frozen-lockfile &&
+  bun run typecheck &&
+  bun run build &&
+  bun run smoke &&
+  bun run smoke:dev
+```
 
 ## Release gate
 
