@@ -234,6 +234,21 @@ export const generateFirewallRules = async (config: GeneratorConfig): Promise<Ru
 
 export const lookupIpLocation = async (ip: string) => {
   if (!ip) throw new Error("IP address is required.");
+  const isIpv4 = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(ip)
+    && ip.split('.').every(octet => Number(octet) <= 255);
+  let isIpv6 = false;
+  if (ip.includes(':') && /^[0-9a-fA-F:.]+$/.test(ip)) {
+    try {
+      // The URL parser validates bracketed IPv6 literals, including embedded IPv4.
+      new URL(`http://[${ip}]/`);
+      isIpv6 = true;
+    } catch {
+      // Invalid IPv6 literal.
+    }
+  }
+  if (!isIpv4 && !isIpv6) {
+    throw new Error("Enter a single valid IP address with no extra text.");
+  }
   try {
     const res = await fetch(`https://ipapi.co/${ip}/json/`);
     if (!res.ok) throw new Error(`Registry error: ${res.status}`);

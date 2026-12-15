@@ -15,11 +15,12 @@ const App: React.FC = () => {
 
   const handleIpLookup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ipInput) return;
+    const ip = ipInput.replace(/\s/g, ''); // Includes non-breaking spaces.
+    setIpInput(ip);
     setLookupLoading(true);
     setLookupResult(null);
     try {
-      const result = await lookupIpLocation(ipInput);
+      const result = await lookupIpLocation(ip);
       setLookupResult(result);
     } catch (err: any) {
       console.error(err);
