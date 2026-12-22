@@ -12,7 +12,12 @@ jobs:
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run test
       - run: bun run typecheck
       - run: bun run build
       - run: bun run smoke
       - run: bun run smoke:dev
+      - run: CHROMIUM="$(command -v google-chrome)" bun run smoke --browser
+      - run: sudo apt-get update && sudo apt-get install -y ipset iptables nftables iputils-ping
+      - run: sudo "$(command -v node)" scripts/firewall.mjs

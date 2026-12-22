@@ -1,5 +1,5 @@
 
-import { Country, SpecialRange } from './types.ts';
+import type { Country, SpecialRange } from './types.ts';
 
 export const SPECIAL_RANGES: SpecialRange[] = [
   {

@@ -3,8 +3,8 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { FirewallType, RuleAction, GeneratorConfig, RuleOutput } from '../types.ts';
 import CountrySelector from './CountrySelector.tsx';
 import WorldMap from './WorldMap.tsx';
-import { generateFirewallRules } from '../services/geminiService.ts';
-import { COUNTRIES } from '../constants.ts';
+import { generateFirewallRules, requestFor } from '../services/client.ts';
+import { COUNTRIES, SPECIAL_RANGES, CONTINENTS } from '../constants.ts';
 import { Terminal, Copy, ShieldCheck, ListFilter, Zap, RotateCcw, Check, Info, Loader2, FileCode, Search, Cpu, Globe, Download } from 'lucide-react';
 
 // Simple cookie helpers
@@ -23,53 +23,50 @@ const getCookie = (name: string) => {
 const Generator: React.FC = () => {
   // Initialize state from persistent storage
   const [config, setConfig] = useState<GeneratorConfig>(() => {
-    const savedCountries = getCookie('geoguard_countries');
-    const savedConfig = localStorage.getItem('geoguard_config');
-
-    const baseConfig = savedConfig ? JSON.parse(savedConfig) : {
-      firewallType: FirewallType.IPTABLES,
-      action: RuleAction.BLOCK,
-      includeIpSet: true,
-      includeIpv6: false,
-      continents: [],
+    const defaults: GeneratorConfig = {
+      firewallType: FirewallType.IPTABLES, action: RuleAction.BLOCK,
+      includeIpSet: true, includeIpv6: false, countries: []
     };
-
-    return {
-      ...baseConfig,
-      countries: savedCountries ? JSON.parse(savedCountries) : [],
-      customIpSets: []
-    };
+    try {
+      const saved = JSON.parse(localStorage.getItem('geoguard_config') || '{}');
+      const countries = JSON.parse(getCookie('geoguard_countries') || '[]');
+      if (!Array.isArray(countries) || !countries.every(code => [...COUNTRIES,...SPECIAL_RANGES].some(r => r.code === code))
+        || !Object.values(FirewallType).includes(saved.firewallType)
+        || !Object.values(RuleAction).includes(saved.action)
+        || typeof saved.includeIpSet !== 'boolean' || typeof saved.includeIpv6 !== 'boolean') return defaults;
+      return {...defaults, countries: [...new Set<string>(countries)], firewallType: saved.firewallType,
+        action: saved.action, includeIpSet: saved.includeIpSet, includeIpv6: saved.includeIpv6};
+    } catch { return defaults; }
   });
 
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<RuleOutput | null>(null);
+  const [preview, setResult] = useState<{config: GeneratorConfig; output: RuleOutput} | null>(null);
+  const result = preview?.config === config ? preview.output : null;
   const [activeTab, setActiveTab] = useState<'script' | 'inspect'>('script');
   const [copied, setCopied] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
 
   // Persist changes to cookies and localStorage
   useEffect(() => {
-    setCookie('geoguard_countries', JSON.stringify(config.countries));
-    const { countries, customIpSets, ...rest } = config;
-    localStorage.setItem('geoguard_config', JSON.stringify(rest));
+    try {
+      setCookie('geoguard_countries', JSON.stringify(config.countries));
+      localStorage.setItem('geoguard_config', JSON.stringify({...config, countries: undefined}));
+    } catch { /* Storage is optional. */ }
   }, [config]);
 
-  const cliCommand = useMemo(() => {
-    const host = window.location.host;
-    const countries = config.countries.length > 0 ? config.countries : ["CN"];
-    return `curl -X POST https://${host}/v1/generate \\
-  -H "Content-Type: application/json" \\
-  -d '${JSON.stringify({ country: countries, type: config.firewallType, action: config.action, use_ipset: config.includeIpSet, use_ipv6: config.includeIpv6 })}'`;
-  }, [config.countries, config.firewallType, config.action, config.includeIpSet, config.includeIpv6]);
+  const cliCommand = useMemo(() => config.countries.length
+    ? `curl -fsS '${window.location.origin}/v1/generate' -H 'Content-Type: application/json' -d '${JSON.stringify(requestFor(config))}'`
+    : 'Select at least one region.', [config]);
 
   const handleGenerate = async () => {
+    setResult(null);
     setLoading(true);
     try {
       const output = await generateFirewallRules(config);
-      setResult(output);
+      setResult({config, output});
     } catch (err) {
       console.error(err);
-      alert("Generation failed.");
+      alert(err instanceof Error ? err.message : "Generation failed.");
     } finally {
       setLoading(false);
     }
@@ -79,20 +76,20 @@ const Generator: React.FC = () => {
     if (confirm("Reset all selections and configuration?")) {
       setConfig({
         countries: [],
-        continents: [],
         firewallType: FirewallType.IPTABLES,
         action: RuleAction.BLOCK,
         includeIpSet: true,
         includeIpv6: false,
-        customIpSets: []
+
       });
       setResult(null);
       setCookie('geoguard_countries', '', -1);
-      localStorage.removeItem('geoguard_config');
+
     }
   };
 
   const handleToggleCountry = (code: string) => {
+    if (![...COUNTRIES,...SPECIAL_RANGES].some(r => r.code === code)) return;
     setConfig(prev => {
       const isRemoving = prev.countries.includes(code);
       const nextCountries = isRemoving ? prev.countries.filter(c => c !== code) : [...prev.countries, code];
@@ -100,30 +97,29 @@ const Generator: React.FC = () => {
     });
   };
 
+  const selectedContinents = CONTINENTS.filter(name => {
+    const members = COUNTRIES.filter(c => c.continent === name);
+    return members.length && members.every(c => config.countries.includes(c.code));
+  });
+
   const handleToggleContinent = (continent: string) => {
     setConfig(prev => {
       const continentCountries = COUNTRIES.filter(c => c.continent === continent).map(c => c.code);
-      const isDeselecting = prev.continents.includes(continent);
+      const isDeselecting = selectedContinents.includes(continent);
 
       let nextCountries;
       if (isDeselecting) {
         nextCountries = prev.countries.filter(c => !continentCountries.includes(c));
       } else {
-        // Keep existing non-country codes (special ranges) when toggling continents
-        const specialCodes = prev.countries.filter(c => !COUNTRIES.some(country => country.code === c));
-        nextCountries = Array.from(new Set([...specialCodes, ...prev.countries, ...continentCountries]));
+        nextCountries = Array.from(new Set([...prev.countries, ...continentCountries]));
       }
 
-      const nextContinents = isDeselecting
-        ? prev.continents.filter(c => c !== continent)
-        : [...prev.continents, continent];
-
-      return { ...prev, countries: nextCountries, continents: nextContinents };
+      return { ...prev, countries: nextCountries };
     });
   };
 
-  const copyText = (text: string, isCli = false) => {
-    navigator.clipboard.writeText(text);
+  const copyText = async (text: string, isCli = false) => {
+    try { await navigator.clipboard.writeText(text); } catch { alert("Clipboard unavailable. Select the text to copy it manually."); return; }
     if (isCli) {
       setCopiedCli(true);
       setTimeout(() => setCopiedCli(false), 2000);
@@ -185,7 +181,7 @@ const Generator: React.FC = () => {
           {/* Feature Toggles */}
           <div className="space-y-3">
             <div className="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50 space-y-4">
-              <div className="flex items-center justify-between">
+              {config.firewallType === FirewallType.IPTABLES && (<div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Cpu size={16} className="text-blue-400" />
                   <span className="text-xs font-bold text-slate-200">Use ipset extension</span>
@@ -196,7 +192,14 @@ const Generator: React.FC = () => {
                 >
                   <div className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${config.includeIpSet ? 'left-6' : 'left-1'}`} />
                 </button>
-              </div>
+              </div>)}
+              <p className="text-xs text-slate-300">
+                {config.firewallType === FirewallType.IPTABLES && !config.includeIpv6 &&
+                  'IPv4 only. Existing IPv6 rules remain in effect. '}
+                {config.action === RuleAction.ALLOW
+                  ? 'ALLOW accepts matching sources. Other sources keep existing rules. Later nftables chains can still drop packets.'
+                  : 'BLOCK drops matching inbound traffic, including management connections.'}
+              </p>
 
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -215,18 +218,18 @@ const Generator: React.FC = () => {
 
           <CountrySelector
             selectedCountries={config.countries}
-            selectedContinents={config.continents}
+            selectedContinents={selectedContinents}
             onToggleCountry={handleToggleCountry}
             onToggleContinent={handleToggleContinent}
           />
 
           <button
             onClick={handleGenerate}
-            disabled={loading}
+            disabled={loading || !config.countries.length}
             className="w-full bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 text-white font-bold py-4 rounded-xl shadow-lg shadow-blue-900/20 transition-all flex items-center justify-center gap-3 active:scale-95"
           >
             {loading ? <Loader2 className="animate-spin" size={20} /> : <Zap size={20} />}
-            {loading ? 'Consulting WHOIS Registries...' : 'Generate Policy for ' + (config.countries.length || 'Default') + ' regions'}
+            {loading ? 'Validating prefixes...' : 'Generate Policy for ' + config.countries.length + ' regions'}
           </button>
         </div>
 
@@ -239,7 +242,7 @@ const Generator: React.FC = () => {
                 <Terminal className="text-blue-500" size={18} />
                 <h3 className="text-xs font-bold text-slate-200 uppercase tracking-widest">Dynamic API Command</h3>
               </div>
-              <button onClick={() => copyText(cliCommand, true)} className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded-lg text-[10px] font-bold text-white transition-all">
+              <button disabled={!config.countries.length} onClick={() => copyText(cliCommand, true)} className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded-lg text-[10px] font-bold text-white transition-all">
                 {copiedCli ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
                 {copiedCli ? 'Copied' : 'Copy'}
               </button>
@@ -249,7 +252,9 @@ const Generator: React.FC = () => {
             </div>
           </div>
 
-          {/* Result Tabs */}
+          {result?.dataset && <p className="text-xs text-slate-300 break-all">
+            {result.dataset.provider} · Revision {result.dataset.revision} · Retrieved {result.dataset.retrieved}
+          </p>}
           {result ? (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col h-[600px] animate-in slide-in-from-bottom-4 duration-500">
               <div className="flex bg-slate-800/50 border-b border-slate-800 p-1">

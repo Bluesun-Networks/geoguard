@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
-# This script clones https://github.com/mkorthof/ipset-country and re-arranges its data for use by the tool
-#
-IPBLOCKS_GIT="https://github.com/mkorthof/ipset-country"
-D_DEST_DIR="${HOME}/src/ipblocks"
-DEST_DIR="${DEST_DIR:-${D_DEST_DIR}}"
-TEMP_DIR=$(mktemp -d)
-git clone ${IPBLOCKS_GIT} ${TEMP_DIR}
-COUNTRY_DIR="${IPSET_DIR}/country-ip-blocks/country"
-pushd ${COUNTRY_DIR}
-mkdir -p ${DEST_DIR}/{ipv4,ipv6}
-for C in $(/bin/ls -1)
- do
-   echo ${C}
-   /bin/cp ${C}/ipv4-aggregated.txt ~/src/ipblocks/ipv4/${C}.cidr
-   cp ${C}/ipv6-aggregated.txt ~/src/ipblocks/ipv6/${C}.cidr
-done
-popd
+set -euo pipefail
+cd "$(dirname "$0")"
+dest=${GEOGUARD_DATA_DIR:-${DEST_DIR:-ipblocks}}
+mkdir -p -- "$dest"
+tmp=$(mktemp -d "$dest/.import.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+provider=https://github.com/ipverse/country-ip-blocks.git
+git clone --quiet --depth 1 "$provider" "$tmp/source"
+revision=$(git -C "$tmp/source" rev-parse HEAD)
+node scripts/import.mjs "$tmp/source/country" "$tmp/data" "$provider" "$revision"
+release="snapshot-${tmp##*.}"
+mv -- "$tmp/data" "$dest/$release"
+ln -s "$release" "$tmp/current"
+mv -Tf -- "$tmp/current" "$dest/current"
+echo "Published $revision in $dest/$release"

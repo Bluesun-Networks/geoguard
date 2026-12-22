@@ -1,0 +1,95 @@
+import { FirewallType, RuleAction, type GeneratorConfig, type RuleOutput } from "../types.ts";
+export const lookupIpLocation = async (ip: string) => {
+  if (!ip) throw new Error("IP address is required.");
+  const isIpv4 =
+    /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(ip) &&
+    ip.split(".").every((octet) => Number(octet) <= 255);
+  let isIpv6 = false;
+  if (ip.includes(":") && /^[0-9a-fA-F:.]+$/.test(ip)) {
+    try {
+      // The URL parser validates bracketed IPv6 literals, including embedded IPv4.
+      new URL(`http://[${ip}]/`);
+      isIpv6 = true;
+    } catch {
+      // Invalid IPv6 literal.
+    }
+  }
+  if (!isIpv4 && !isIpv6) {
+    throw new Error("Enter a single valid IP address with no extra text.");
+  }
+  try {
+    const res = await fetch(`https://ipapi.co/${ip}/json/`, { signal: AbortSignal.timeout(8000) });
+    if (res.status === 429) throw new Error("IP lookup rate limit reached. Try again later.");
+    if (!res.ok) throw new Error(`Registry error: ${res.status}`);
+    const data = await res.json();
+    if (data.error) throw new Error(data.reason || "IP not found.");
+    return {
+      city: data.city || "Unknown",
+      country: data.country_name || "Unknown",
+      code: data.country_code || "??",
+      region: data.region || "Unknown",
+      isp: data.org || "Unknown",
+    };
+  } catch (e) {
+    throw new Error(e instanceof Error ? e.message : "Geo-IP lookup failed.");
+  }
+};
+
+export function requestFor(config: GeneratorConfig) {
+  return {
+    countries: config.countries,
+    type: config.firewallType,
+    action: config.action,
+    use_ipset: config.firewallType === FirewallType.IPTABLES && config.includeIpSet,
+    use_ipv6: config.includeIpv6,
+  };
+}
+async function post(endpoint: string, config: GeneratorConfig) {
+  const response = await fetch(`/v1/${endpoint}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(requestFor(config)),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!response.ok) throw new Error((await response.json()).error || "Generation failed");
+  return response;
+}
+export async function generateFirewallRules(config: GeneratorConfig): Promise<RuleOutput> {
+  return (await post("preview", config)).json();
+}
+
+async function check(run: () => Promise<string>) {
+  try {
+    return { success: true, logs: [await run()] };
+  } catch (error) {
+    return { success: false, logs: [String(error)] };
+  }
+}
+export async function runSystemDiagnostics() {
+  const config = {
+    countries: ["LOOPBACK"],
+    firewallType: FirewallType.IPTABLES,
+    action: RuleAction.BLOCK,
+    includeIpSet: false,
+    includeIpv6: true,
+  };
+  const preview = generateFirewallRules(config);
+  const [ipLookup, uiGen, apiParity] = await Promise.all([
+    check(async () => (await lookupIpLocation("8.8.8.8")).country),
+    check(async () => {
+      const { script, ruleset } = await preview;
+      if (
+        ruleset[0].cidrs.join(",") !== "127.0.0.0/8,::1/128" ||
+        !ruleset[0].cidrs.every((c) => script.includes(` -s ${c} -j DROP`))
+      )
+        throw new Error("Unexpected loopback policy");
+      return "Both loopback networks verified.";
+    }),
+    check(async () => {
+      if ((await preview).script !== (await (await post("generate", config)).text()))
+        throw new Error("Preview differs from CLI");
+      return "Loopback scripts match byte for byte.";
+    }),
+  ]);
+  return { ipLookup, uiGen, apiParity };
+}

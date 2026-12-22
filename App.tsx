@@ -1,8 +1,8 @@
 
 import React, { useState, useEffect } from 'react';
 import Generator from './components/Generator.tsx';
-import { Shield, LayoutDashboard, Terminal, Github, Globe, Search, MapPin, Activity, CheckCircle2, XCircle, Beaker, ChevronDown, ChevronUp } from 'lucide-react';
-import { lookupIpLocation, runSystemDiagnostics } from './services/geminiService.ts';
+import { Shield, LayoutDashboard, Terminal, Code2, Globe, Search, MapPin, Activity, CheckCircle2, XCircle, Beaker, ChevronDown, ChevronUp } from 'lucide-react';
+import { lookupIpLocation, runSystemDiagnostics } from './services/client.ts';
 
 const App: React.FC = () => {
   const [ipInput, setIpInput] = useState('');
@@ -65,8 +65,8 @@ const App: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-4">
-            <a href="https://github.com" target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-white transition-colors">
-              <Github size={20} />
+            <a aria-label="GitHub repository" href="https://github.com/Bluesun-Networks/geoguard" target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-white transition-colors">
+              <Code2 size={20} />
             </a>
           </div>
         </div>
@@ -81,7 +81,7 @@ const App: React.FC = () => {
                 <div className="relative z-10">
                   <h2 className="text-2xl font-bold text-white mb-2">Network Security Governance</h2>
                   <p className="text-blue-100/80 text-sm max-w-md leading-relaxed">
-                    Automate your network perimeter security using AI-driven Geo-IP analysis. Select regions, generate scripts, and deploy in seconds via UI or CLI.
+                    Choose regions, inspect their registered IP ranges, and review the generated firewall script before applying it.
                   </p>
                 </div>
                 <Globe size={180} className="absolute -right-12 -bottom-12 text-white/10" />
@@ -158,7 +158,7 @@ const App: React.FC = () => {
                 />
                 <DiagCard 
                   title="UI Generation Engine" 
-                  description="Checks local script generation integrity."
+                  description="Checks both loopback ranges in the preview."
                   result={diagResults?.uiGen} 
                   isSelected={selectedDiag === 'uiGen'}
                   onClick={() => setSelectedDiag(selectedDiag === 'uiGen' ? null : 'uiGen')}
@@ -194,12 +194,12 @@ const App: React.FC = () => {
                       ))}
                       {!diagResults.apiParity.success && (
                         <div className="mt-4 p-3 bg-red-950/20 border border-red-900/30 rounded-lg text-red-500/80">
-                          Logic synchronization failure. Check the comparison diff in the console above.
+                          Could not verify preview and CLI parity.
                         </div>
                       )}
                       {diagResults.apiParity.success && (
                         <div className="mt-4 p-3 bg-emerald-950/20 border border-emerald-900/30 rounded-lg text-emerald-500/80">
-                          System healthy. Local and Remote engines are perfectly synchronized.
+                          Preview and CLI scripts match for this test.
                         </div>
                       )}
                     </div>

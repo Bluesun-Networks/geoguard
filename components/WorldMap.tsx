@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { ComposableMap, Geographies, Geography } from 'react-simple-maps';
 
-const geoUrl = "https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json";
+import geoUrl from "world-atlas/countries-110m.json?url";
 
 interface Props {
   selectedCountries: string[];
@@ -33,16 +33,17 @@ const isoNumericToAlpha2: { [key: string]: string } = {
 const WorldMap: React.FC<Props> = ({ selectedCountries, onToggleCountry }) => {
   const [hasError, setHasError] = useState(false);
 
-  // Simple runtime check for compatibility
+  const [atlas, setAtlas] = useState<React.ComponentProps<typeof Geographies>['geography']>();
   useEffect(() => {
-    try {
-      if (typeof ComposableMap === 'undefined') {
-        throw new Error('Map library not loaded');
-      }
-    } catch (e) {
-      console.warn("Map library compatibility issue detected:", e);
-      setHasError(true);
-    }
+    const controller = new AbortController();
+    fetch(geoUrl, {signal: controller.signal})
+      .then(response => response.json())
+      .then(data => {
+        if (!data?.objects?.countries) throw new Error('Invalid map');
+        setAtlas(data);
+      })
+      .catch(() => { if (!controller.signal.aborted) setHasError(true); });
+    return () => controller.abort();
   }, []);
 
   if (hasError) {
@@ -80,7 +81,7 @@ const WorldMap: React.FC<Props> = ({ selectedCountries, onToggleCountry }) => {
           }}
           className="w-full h-full"
         >
-          <Geographies geography={geoUrl}>
+          {atlas && <Geographies geography={atlas}>
             {({ geographies }) =>
               geographies.map((geo) => {
                 const geoId = String(geo.id).padStart(3, '0');
@@ -91,32 +92,15 @@ const WorldMap: React.FC<Props> = ({ selectedCountries, onToggleCountry }) => {
                   <Geography
                     key={geo.rsmKey}
                     geography={geo}
+                    aria-label={iso2}
                     onClick={() => iso2 && onToggleCountry(iso2)}
-                    style={{
-                      default: {
-                        fill: isSelected ? "#3b82f6" : "#1e293b",
-                        stroke: "#334155",
-                        strokeWidth: 0.5,
-                        outline: "none",
-                        transition: "all 200ms ease"
-                      },
-                      hover: {
-                        fill: isSelected ? "#60a5fa" : "#334155",
-                        stroke: "#475569",
-                        strokeWidth: 1,
-                        outline: "none",
-                        cursor: iso2 ? "pointer" : "default"
-                      },
-                      pressed: {
-                        fill: "#2563eb",
-                        outline: "none"
-                      }
-                    }}
+                    className={`transition-colors stroke-slate-700 hover:stroke-slate-600 active:fill-blue-600 ${iso2 ? 'cursor-pointer' : ''} ${isSelected ? 'fill-blue-500 hover:fill-blue-400' : 'fill-slate-800 hover:fill-slate-700'}`}
+                    strokeWidth={0.5}
                   />
                 );
               })
             }
-          </Geographies>
+          </Geographies>}
         </ComposableMap>
       </div>
 
