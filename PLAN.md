@@ -10,7 +10,7 @@ Make GeoGuard reliably generate valid firewall policies from verified country IP
 
 Implementation and local release checks are complete. [Release notes](RELEASE.md)
 record the tested versions, data revision, namespace checks and limitations.
-Before rollout, verify hosted CI and test with the intended host's existing
+Hosted CI passes. Before rollout, test with the intended host's existing
 firewall configuration in staging. Follow the [operations guide](README.md).
 
 ## Phase 1 — Restore a working baseline
@@ -132,7 +132,7 @@ Acceptance criteria:
 - [x] Prune old snapshots, warn about stale data and provide systemd units.
 - [x] Test between two connected namespaces instead of over loopback.
 - [ ] Filter forwarded traffic, including published container ports.
-- [ ] Pass hosted CI.
+- [x] Pass hosted CI.
 
 ## Validation before a direct push to main
 

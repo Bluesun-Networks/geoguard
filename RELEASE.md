@@ -13,7 +13,7 @@ Firewall tests ran between two connected namespaces for iptables with and withou
 ## Rollout limits
 
 - Reserve GeoGuard names. iptables transactions are per family. Rollback covers GeoGuard rules only and cannot run if every process of the script is killed or the host loses power.
-- Large iptables policies without ipset are unverified locally. An unprivileged namespace fails between 500 and 1,000 rules and rolls back. CI tests the 10,000 limit as root.
+- iptables without ipset is limited to 10,000 ranges per address family. Hosted CI applies and replaces a policy of that size as root. An unprivileged namespace fails between 500 and 1,000 rules and rolls back.
 - Scripts target local inbound traffic. Forwarded traffic, including published container ports, and outbound traffic are outside scope. Delegation data can be stale or differ from physical location.
 - eBPF, ebtables and IPFW requests now fail. The systemd units passed syntax verification but have not run on a real host.
-- The production entry point was tested locally. Hosted CI, a public deployment and interaction with a particular host's existing firewall remain unverified. Check those before rollout.
+- Hosted CI passes the full suite. A public deployment and interaction with a particular host's existing firewall remain unverified. Check those before rollout.
