@@ -28,6 +28,8 @@ export interface GeneratorConfig {
   action: RuleAction;
   includeIpSet: boolean;
   includeIpv6: boolean;
+  ports: string;
+  management: string;
 }
 
 export interface RuleOutput {

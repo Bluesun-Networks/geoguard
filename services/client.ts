@@ -35,13 +35,19 @@ export const lookupIpLocation = async (ip: string) => {
   }
 };
 
+const entries = (text: string) => text.split(/[\s,]+/).filter(Boolean);
+
 export function requestFor(config: GeneratorConfig) {
+  const ports = entries(config.ports);
+  const management = entries(config.management);
   return {
     countries: config.countries,
     type: config.firewallType,
     action: config.action,
     use_ipset: config.firewallType === FirewallType.IPTABLES && config.includeIpSet,
     use_ipv6: config.includeIpv6,
+    ...(ports.length && { ports }),
+    ...(management.length && { management }),
   };
 }
 async function post(endpoint: string, config: GeneratorConfig) {
@@ -72,6 +78,8 @@ export async function runSystemDiagnostics() {
     action: RuleAction.BLOCK,
     includeIpSet: false,
     includeIpv6: true,
+    ports: "",
+    management: "",
   };
   const preview = generateFirewallRules(config);
   const [ipLookup, uiGen, apiParity] = await Promise.all([

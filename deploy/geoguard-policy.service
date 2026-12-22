@@ -1,0 +1,15 @@
+# Reapply a reviewed policy at boot. Install on the firewalled host.
+[Unit]
+Description=Apply the GeoGuard firewall policy
+Wants=network-pre.target
+Before=network-pre.target
+After=iptables.service ip6tables.service nftables.service netfilter-persistent.service
+ConditionPathExists=/etc/geoguard/policy.sh
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /etc/geoguard/policy.sh --yes
+
+[Install]
+WantedBy=multi-user.target

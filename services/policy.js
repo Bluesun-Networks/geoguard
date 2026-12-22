@@ -1,6 +1,8 @@
 import { readFile, readlink } from "node:fs/promises";
 import { isIP } from "node:net";
 import { join } from "node:path";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import ipaddr from "ipaddr.js";
 import { COUNTRIES, SPECIAL_RANGES } from "../constants.ts";
 import { render } from "./render.js";
@@ -18,8 +20,8 @@ const fields = new Set([
 ]);
 const MAX_PORTS = 32;
 const MAX_MANAGEMENT = 64;
-// iptables-restore exceeds kernel message limits at larger sizes, and rules are matched linearly.
-const MAX_DIRECT_RULES = 50000;
+// Rules are matched one by one, and very large batches exceed the netlink message size.
+const MAX_DIRECT_RULES = 10000;
 const STALE_DAYS = 30;
 
 export class PolicyError extends Error {
@@ -231,10 +233,28 @@ export async function policy(body, root = process.env.GEOGUARD_DATA_DIR || "ipbl
   return { dataset, warnings, ruleset, script: render(config, groups, warnings) };
 }
 
+const endpoints = new Set(["/v1/data", "/v1/generate", "/v1/preview"]);
+
+async function send(req, res, status, type, text) {
+  let body = Buffer.from(text);
+  res.statusCode = status;
+  res.setHeader("Content-Type", type);
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Vary", "Accept-Encoding");
+  if (/\bgzip\b(?!\s*;\s*q=0(?:\.0*)?(?:,|$))/.test(req.headers["accept-encoding"] ?? "")) {
+    body = await promisify(gzip)(body);
+    res.setHeader("Content-Encoding", "gzip");
+  }
+  res.setHeader("Content-Length", body.length);
+  res.end(body);
+}
+
 export async function api(req, res, next) {
-  if (!["/v1/data", "/v1/generate", "/v1/preview"].includes(req.url)) return next();
-  res.setHeader("Content-Type", "application/json");
+  const [path] = req.url.split("?");
+  if (path !== "/v1" && !path.startsWith("/v1/")) return next();
+  const json = "application/json";
   try {
+    if (!endpoints.has(path)) throw new PolicyError("Unknown API endpoint.", 404);
     if (req.method !== "POST") throw new PolicyError("POST required.", 405);
     let size = 0;
     const chunks = [];
@@ -250,13 +270,20 @@ export async function api(req, res, next) {
       throw new PolicyError("Invalid JSON.");
     }
     const result = await policy(body);
-    if (req.url === "/v1/generate") {
-      res.setHeader("Content-Type", "text/plain; charset=utf-8");
-      res.end(result.script);
-    } else res.end(JSON.stringify(req.url === "/v1/data" ? result.ruleset : result));
+    if (path === "/v1/generate")
+      await send(req, res, 200, "text/plain; charset=utf-8", result.script);
+    else
+      await send(
+        req,
+        res,
+        200,
+        json,
+        JSON.stringify(path === "/v1/data" ? result.ruleset : result),
+      );
   } catch (error) {
     const known = error instanceof PolicyError;
-    res.statusCode = known ? error.status : 500;
-    res.end(JSON.stringify({ error: known ? error.message : "Policy generation failed." }));
+    if (!known) console.error(error);
+    const message = known ? error.message : "Policy generation failed.";
+    await send(req, res, known ? error.status : 500, json, JSON.stringify({ error: message }));
   }
 }

@@ -100,6 +100,33 @@ try {
             use_ipv6 ? ["192.0.2.0/24", "2001:db8::/32"] : ["192.0.2.0/24"],
           );
       }
+  const query = await fetch(`${base}/v1/generate?x=1`, {
+    method: "POST",
+    body: '{"countries":["LOOPBACK"]}',
+  });
+  assert.match(await query.text(), /^#!\/bin\/bash/);
+  for (const path of ["/v1/unknown", "/v1", "/v1/generate/"]) {
+    const missing = await fetch(base + path, { method: "POST", body: "{}" });
+    assert.equal(missing.status, 404, path);
+    assert.ok((await missing.json()).error);
+  }
+  const plain = await fetch(`${base}/v1/generate`, {
+    method: "POST",
+    headers: { "Accept-Encoding": "identity" },
+    body: '{"countries":["LOOPBACK"]}',
+  });
+  assert.equal(plain.headers.get("content-encoding"), null);
+  const zipped = await fetch(`${base}/v1/generate`, {
+    method: "POST",
+    headers: { "Accept-Encoding": "gzip" },
+    body: '{"countries":["LOOPBACK"]}',
+  });
+  assert.equal(zipped.headers.get("content-encoding"), "gzip");
+  assert.equal(await zipped.text(), await plain.text());
+  if (!development) {
+    assert.match(output, /127\.0\.0\.1/);
+    assert.equal((await fetch(base)).headers.get("x-content-type-options"), "nosniff");
+  }
   if (process.argv.includes("--browser")) await (await import("./browser.mjs")).browserSmoke(base);
   console.log(
     `${development ? "Development" : "Production"} smoke passed (UI and all API endpoints).`,

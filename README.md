@@ -14,15 +14,17 @@ bun run dev
 
 Open http://127.0.0.1:5173. Built-in ranges work without importing data. The optional IP lookup sends the address to ipapi.co over HTTPS. Diagnostics use 8.8.8.8 for that check. Lookup failures do not affect generation.
 
-For production run `bun run build` then `bun run start`. Keep the server, services, constants, dependencies, data and dist directory together. Node listens on all interfaces on port 3000 by default. Set `PORT` to change it. Run unprivileged behind a TLS reverse proxy with access and request limits. The API has no built-in authentication. Large requests can be expensive.
+For production run `bun run build` then `bun run start`. Keep the server, services, constants, dependencies, data and dist directory together. Node listens on 127.0.0.1 port 3000 by default. Set `HOST` and `PORT` to change that. In a container, set `HOST=0.0.0.0`. Run unprivileged behind a TLS reverse proxy with access and request limits. The API has no built-in authentication. Large requests can be expensive.
 
 ## Data refresh
 
 Run `./process.sh` again to publish a new snapshot. Export `GEOGUARD_DATA_DIR` before import and startup to override the default `ipblocks`. The importer also accepts the legacy destination variable `DEST_DIR`. Use an absolute path for services with different working directories.
 
-The importer validates the aggregated files from [ipverse country-ip-blocks](https://github.com/ipverse/country-ip-blocks), then switches the current symlink. Each snapshot includes a manifest with commit, retrieval time and family coverage. Retain previous snapshots for rollback and prune unused snapshots after readers finish. To roll back, point current at an earlier snapshot and regenerate. Existing firewall rules stay unchanged until you apply a script.
+The importer validates the aggregated files from [ipverse country-ip-blocks](https://github.com/ipverse/country-ip-blocks), then switches the current symlink. Each snapshot includes a manifest with commit, retrieval time and family coverage. The three newest snapshots are kept. Set `GEOGUARD_KEEP_SNAPSHOTS` to change that. To roll back, point current at an earlier snapshot and regenerate. Existing firewall rules stay unchanged until you apply a script.
 
-The upstream [CC0 dedication](https://github.com/ipverse/country-ip-blocks/blob/master/LICENSE) permits redistribution without mandatory attribution. Keep provenance with any copies. These are administrative delegations, which can differ from physical locations. Data stays available until refreshed, with no expiry. Review the timestamp before use. Legacy directories containing ipv4/us.cidr and ipv6/us.cidr directly are accepted with unknown provenance. Missing, empty or malformed requested country files stop the entire request. A country may have no IPv6 delegation.
+The upstream [CC0 dedication](https://github.com/ipverse/country-ip-blocks/blob/master/LICENSE) permits redistribution without mandatory attribution. Keep provenance with any copies. These are administrative delegations, which can differ from physical locations. Data has no expiry, but policies built from data older than 30 days carry a warning. Legacy directories containing ipv4/us.cidr and ipv6/us.cidr directly are accepted with unknown provenance. Missing, empty or malformed country files stop the entire request. When the manifest shows that a country has no delegation in one address family, that family is skipped with a warning.
+
+[geoguard-data.timer](deploy/geoguard-data.timer) and its [service](deploy/geoguard-data.service) refresh the data weekly. They assume an installation in /opt/geoguard, a `geoguard` user and data in /var/lib/geoguard. Start the web service with the same `GEOGUARD_DATA_DIR`.
 
 ## API
 
@@ -35,20 +37,46 @@ curl -fsS http://127.0.0.1:3000/v1/generate \
   -o policy.sh && bash -n policy.sh
 ```
 
-- `/v1/generate` returns Bash. `/v1/data` returns region and CIDR arrays. `/v1/preview` returns script, ruleset and dataset metadata from one snapshot.
-- Provide a nonempty array of catalog codes or use the legacy `country` string or array. Built-ins are RFC1918, LOOPBACK, CGNAT, LINKLOCAL and MULTICAST. Built-ins without IPv6 have only IPv4 entries. Unknown fields or values fail. The body limit is 16 KiB and the selection count cannot exceed the catalog size.
-- Defaults are iptables, BLOCK, ipset enabled and IPv6 disabled. Flags are JSON booleans. nftables uses native sets. DROP and ACCEPT are aliases for BLOCK and ALLOW.
+- `/v1/generate` returns Bash. `/v1/data` returns region and CIDR arrays. `/v1/preview` returns script, ruleset, warnings and dataset metadata from one snapshot.
+- `countries` is a nonempty array of catalog codes. The legacy `country` string or array also works. Built-ins are RFC1918, LOOPBACK, CGNAT, LINKLOCAL and MULTICAST. MULTICAST matches the destination, the others match the source.
+- `action` is `BLOCK` (default, alias `DROP`) or `ALLOW_ONLY`. The former `ALLOW` and `ACCEPT` values are rejected.
+- `type` is `iptables` (default) or `nftables`. `use_ipset` defaults to true and only affects iptables. Without it a policy is limited to 10,000 ranges per address family. Unprivileged containers may manage fewer than 1,000, in which case the script fails and rolls back.
+- `use_ipv6` defaults to false for BLOCK and true for ALLOW_ONLY. An IPv4-only policy does not filter IPv6 at all.
+- `ports` limits filtering to at most 32 entries such as `"tcp/22"` or `"udp/6000-6010"`. Everything else, including ping, is then unfiltered.
+- `management` lists at most 64 addresses or networks that are never dropped.
+- Unknown fields or values fail. The body limit is 16 KiB.
 - Errors return JSON with an error message. Check HTTP status before execution, including in pipelines.
 
-## Application and recovery
+## What a policy does
 
-Review the entire script and test it in a disposable network namespace. Reserve the names below exclusively for GeoGuard. Have console access, a known-good script and a backup before changing a live firewall. A matching DROP can disconnect your session. ALLOW accepts matching sources, potentially bypassing later INPUT restrictions. It leaves unmatched traffic subject to existing rules. It does not create a default-deny policy.
+GeoGuard only ever drops traffic. Whatever it permits continues to your other firewall rules, so it never opens a port.
 
-Apply reviewed scripts with Bash as root, one at a time. Use one engine per host. Switching engines leaves the other engine's rules in place. Rules are runtime changes. Use your distribution's firewall persistence mechanism if needed.
+- **BLOCK** drops new inbound traffic from the selected networks.
+- **ALLOW_ONLY** drops new inbound traffic from everywhere else. Include your own network, for example RFC1918.
 
-- **iptables** requires iptables and iptables-restore, plus ip6tables equivalents for dual stack, and ipset and grep when enabled. A jump at the front of INPUT targets GEOGUARD. Updates replace that chain per family using restore with noflush. Staged sets alternate between gg4_a and gg4_b or gg6_a and gg6_b. IPv4-only updates leave IPv6 untouched. A second-family failure can leave IPv4 updated. Reapply the previous dual-stack script to roll back both families.
-- **nftables** requires nft. The script checks the configuration with nft -c and replaces the whole inet geoguard table in one transaction. Its input chain runs at priority -10. Later base chains can still drop accepted traffic. IPv4-only updates remove previous GeoGuard IPv6 rules. Reapply the prior script to roll back.
-- **Backup and removal** Save the previous scripts and capture iptables-save, ip6tables-save and ipset save output or nft list ruleset before deployment. For nftables removal run `nft delete table inet geoguard`. For each managed iptables family use `iptables -D INPUT -j GEOGUARD`, then `iptables -F GEOGUARD` and `iptables -X GEOGUARD`, substituting ip6tables for IPv6. Destroy remaining unreferenced GeoGuard sets individually with `ipset destroy NAME`. Verify the resulting rules against the backup.
+Replies to outbound connections, loopback, DHCP replies, the management list, and the ICMPv6 messages IPv6 depends on always pass. Connections already open when a policy is applied stay open.
+
+Only traffic to the host itself is covered. **Published Docker and other container ports are forwarded traffic and are not filtered**, nor is routed or outbound traffic.
+
+## Apply, confirm and remove
+
+Review the script and have console access. Then run it in a terminal on the host:
+
+```sh
+sudo bash policy.sh
+```
+
+The policy becomes active and you have 60 seconds to type `keep`. Open a **new** connection to the host first, because your existing session survives even if new ones are blocked. Without confirmation, or if the script fails or is killed, the previous GeoGuard rules return. Set `GEOGUARD_CONFIRM_SECONDS` to change the time.
+
+- `--yes` skips confirmation, for automation. Failures still roll back. A script without a terminal requires it.
+- The script refuses to run if it would block new SSH connections from your current client. Add your address to the management list, or pass `--allow-lockout`. It cannot detect other kinds of remote access.
+- `--remove` deletes all GeoGuard rules and sets for both engines. Run it before switching engines, otherwise both policies apply.
+
+When reading the script from standard input, pass options with `sudo bash -s -- --yes`.
+
+Names reserved for GeoGuard are the chains GEOGUARD and GEOGUARD_SRC, the sets gg4_a, gg4_b, gg6_a and gg6_b, the nftables table inet geoguard, and /run/geoguard paths. iptables commits IPv4 and IPv6 separately, so there is a brief moment between them. nftables replaces both in one transaction at priority -10. Scripts need Bash, coreutils, sed and flock, plus the tools of the chosen engine.
+
+Rules do not survive a reboot, and restarting a firewall service that flushes all rules removes them. To reapply at boot, save the reviewed script as /etc/geoguard/policy.sh, owned and writable only by root, then install and enable [geoguard-policy.service](deploy/geoguard-policy.service). Refreshed country data takes effect only when you generate and apply a new script.
 
 ## Verification
 
@@ -65,4 +93,4 @@ bun run firewall
 bun audit
 ```
 
-Browser checks use Chromium at /usr/bin/chromium or the path in CHROMIUM. They mock ipapi.co. Real smoke requires imported Andorra data. Firewall checks require Linux network namespaces, iproute2, ping, iptables, ipset and nftables. They fail if namespace creation fails. See [release notes](RELEASE.md) for the tested configuration.
+Browser checks use Chromium at /usr/bin/chromium or the path in CHROMIUM. They mock ipapi.co. Real smoke requires imported Andorra data. Firewall checks require Linux network namespaces, iproute2, ping, iptables, ipset and nftables. They run between two connected namespaces, take about three minutes, and fail if namespace creation fails. See [release notes](RELEASE.md) for the tested configuration.

@@ -198,6 +198,17 @@ expect drop "no table left" nft list table inet geoguard
 expect drop "no sets left" bash -c 'ipset list -n | grep gg'
 kill $listener`,
     );
+    // Unprivileged namespaces cannot raise the netlink buffer, so this limit needs real root.
+    if (engine.type === "iptables" && !engine.use_ipset && process.getuid() === 0)
+      await scenario(
+        "largest direct rule set",
+        { block },
+        `for i in {0..9999}; do echo "11.0.$((i / 256)).$((i % 256))/32"; done >many
+sed -i -e '/^10\\.0\\.0\\.0\\/8$/{r many' -e '}' block.sh
+apply block
+expect pass "all rules present" test "$(iptables -S GEOGUARD_SRC | grep -c '^-A')" = 10003
+apply block`,
+      );
   }
 } finally {
   rmSync(root, { recursive: true });

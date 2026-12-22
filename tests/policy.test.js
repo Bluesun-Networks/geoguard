@@ -158,7 +158,7 @@ test("old datasets produce a warning", async (t) => {
 });
 test("direct iptables rules are limited to a workable count", async (t) => {
   const many = Array.from(
-    { length: 50001 },
+    { length: 10001 },
     (_, i) => `10.${i >> 16}.${(i >> 8) & 255}.${i & 255}/32`,
   );
   const files = { "ipv4/us.cidr": many.join("\n") };

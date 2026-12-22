@@ -47,6 +47,23 @@ export async function browserSmoke(base) {
       .getByRole("alert")
       .getByText(/No IPv6 ranges are selected/)
       .waitFor();
+    await page.getByLabel("Ports").fill("tcp/22, udp/60-70");
+    await page.getByLabel("Always allow").fill("192.0.2.7 2001:db8::7");
+    await generate.click();
+    await page.getByText("Script", { exact: true }).click();
+    const scoped = await page.locator("pre").innerText();
+    assert.match(scoped, /tcp_ports='22-22'\nudp_ports='60-70'/);
+    assert.match(scoped, /\n192\.0\.2\.7\/32\n/);
+    assert.match(scoped, /\n2001:db8::7\/128\n/);
+    await page.getByLabel("Always allow").fill("not-an-ip");
+    const [rejected] = await Promise.all([
+      page.waitForEvent("dialog"),
+      generate.click({ noWaitAfter: true }),
+    ]);
+    assert.match(rejected.message(), /Management must be/);
+    await rejected.dismiss();
+    await page.getByLabel("Always allow").fill("it's");
+    assert.ok((await page.locator("code").first().innerText()).includes("it'\\''s"));
     const input = page.getByPlaceholder(/Enter IP/);
     await page.route("https://ipapi.co/**", (route) =>
       route.fulfill({

@@ -1,0 +1,17 @@
+# Refresh country data. Install on the machine that runs the GeoGuard web service.
+[Unit]
+Description=Refresh GeoGuard country data
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=geoguard
+WorkingDirectory=/opt/geoguard
+Environment=GEOGUARD_DATA_DIR=/var/lib/geoguard
+StateDirectory=geoguard
+ExecStart=/opt/geoguard/process.sh
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

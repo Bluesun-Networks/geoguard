@@ -25,7 +25,7 @@ const Generator: React.FC = () => {
   const [config, setConfig] = useState<GeneratorConfig>(() => {
     const defaults: GeneratorConfig = {
       firewallType: FirewallType.IPTABLES, action: RuleAction.BLOCK,
-      includeIpSet: true, includeIpv6: false, countries: []
+      includeIpSet: true, includeIpv6: false, ports: '', management: '', countries: []
     };
     try {
       const saved = JSON.parse(localStorage.getItem('geoguard_config') || '{}');
@@ -35,7 +35,9 @@ const Generator: React.FC = () => {
         || !Object.values(RuleAction).includes(saved.action = saved.action === 'DROP' ? RuleAction.BLOCK : saved.action)
         || typeof saved.includeIpSet !== 'boolean' || typeof saved.includeIpv6 !== 'boolean') return defaults;
       return {...defaults, countries: [...new Set<string>(countries)], firewallType: saved.firewallType,
-        action: saved.action, includeIpSet: saved.includeIpSet, includeIpv6: saved.includeIpv6};
+        action: saved.action, includeIpSet: saved.includeIpSet, includeIpv6: saved.includeIpv6,
+        ports: typeof saved.ports === 'string' ? saved.ports : '',
+        management: typeof saved.management === 'string' ? saved.management : ''};
     } catch { return defaults; }
   });
 
@@ -55,7 +57,7 @@ const Generator: React.FC = () => {
   }, [config]);
 
   const cliCommand = useMemo(() => config.countries.length
-    ? `curl -fsS '${window.location.origin}/v1/generate' -H 'Content-Type: application/json' -d '${JSON.stringify(requestFor(config))}'`
+    ? `curl -fsS '${window.location.origin}/v1/generate' -H 'Content-Type: application/json' -d '${JSON.stringify(requestFor(config)).replaceAll("'", "'\\''")}'`
     : 'Select at least one region.', [config]);
 
   const handleGenerate = async () => {
@@ -80,7 +82,8 @@ const Generator: React.FC = () => {
         action: RuleAction.BLOCK,
         includeIpSet: true,
         includeIpv6: false,
-
+        ports: '',
+        management: '',
       });
       setResult(null);
       setCookie('geoguard_countries', '', -1);
@@ -197,7 +200,7 @@ const Generator: React.FC = () => {
                 {config.action === RuleAction.ALLOW_ONLY
                   ? 'Drops new inbound traffic from everywhere except the selected regions. Include your own network. '
                   : 'Drops new inbound traffic from the selected regions. '}
-                Replies to outbound connections still work, and permitted traffic must still pass your other rules.
+                Replies to outbound connections still work, and permitted traffic must still pass your other rules. Published container ports are not covered.
                 {!config.includeIpv6 && ' IPv6 traffic is not filtered.'}
               </p>
 
@@ -216,6 +219,25 @@ const Generator: React.FC = () => {
             </div>
           </div>
 
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <label htmlFor="ports" className="text-xs font-bold text-slate-300">Ports</label>
+              <input id="ports" value={config.ports} placeholder="All traffic, or e.g. tcp/22, tcp/443"
+                aria-describedby="ports-help"
+                onChange={(e) => setConfig({ ...config, ports: e.target.value })}
+                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:ring-2 focus:ring-blue-500 outline-none" />
+              <p id="ports-help" className="text-xs text-slate-400">When set, only these ports are filtered.</p>
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="management" className="text-xs font-bold text-slate-300">Always allow</label>
+              <input id="management" value={config.management} placeholder="Your admin IPs, e.g. 203.0.113.5"
+                aria-describedby="management-help"
+                onChange={(e) => setConfig({ ...config, management: e.target.value })}
+                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:ring-2 focus:ring-blue-500 outline-none" />
+              <p id="management-help" className="text-xs text-slate-400">Addresses GeoGuard never drops. The script refuses to block your current SSH client.</p>
+            </div>
+          </div>
+
           <CountrySelector
             selectedCountries={config.countries}
             selectedContinents={selectedContinents}
@@ -229,7 +251,7 @@ const Generator: React.FC = () => {
             className="w-full bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 text-white font-bold py-4 rounded-xl shadow-lg shadow-blue-900/20 transition-all flex items-center justify-center gap-3 active:scale-95"
           >
             {loading ? <Loader2 className="animate-spin" size={20} /> : <Zap size={20} />}
-            {loading ? 'Validating prefixes...' : 'Generate Policy for ' + config.countries.length + ' regions'}
+            {loading ? 'Validating prefixes...' : 'Generate Policy for ' + config.countries.length + (config.countries.length === 1 ? ' region' : ' regions')}
           </button>
         </div>
 

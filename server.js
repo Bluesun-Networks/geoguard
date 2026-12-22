@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const PORT = process.env.PORT || 3000;
+// The API has no authentication, so listening beyond this machine is an explicit choice.
+const HOST = process.env.HOST || "127.0.0.1";
 
 // MIME types for static file serving
 const MIME_TYPES = {
@@ -15,14 +17,17 @@ const MIME_TYPES = {
   ".css": "text/css",
   ".json": "application/json",
   ".png": "image/png",
-  ".jpg": "image/jpg",
+  ".jpg": "image/jpeg",
   ".gif": "image/gif",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
 };
 
-const server = http.createServer((req, res) =>
-  api(req, res, () => {
+const server = http.createServer((req, res) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  return api(req, res, () => {
     // Static File Serving
     const urlPath = req.url.split("?")[0];
     let filePath = path.join(__dirname, "dist", urlPath);
@@ -53,9 +58,9 @@ const server = http.createServer((req, res) =>
         }
       });
     });
-  }),
-);
+  });
+});
 
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`GeoGuard Unified Server listening on port ${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`GeoGuard Unified Server listening on http://${HOST}:${PORT}`);
 });

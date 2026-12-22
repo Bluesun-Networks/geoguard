@@ -1,6 +1,6 @@
 # GeoGuard project plan
 
-Created October 31, 2026 · Reviewed December 16, 2026
+Created October 31, 2026 · Reviewed December 21, 2026
 
 ## Objective
 
@@ -121,6 +121,19 @@ Acceptance criteria:
 - UI controls correspond to implemented behavior, with actionable failure messages.
 - Requirements, API examples, diagnostics, and generated output agree.
 
+## Phase 7 — Policy semantics and safe rollout
+
+- [x] Replace ALLOW with ALLOW_ONLY and make both engines behave the same.
+- [x] Keep replies, loopback and essential ICMPv6 working under every policy.
+- [x] Match multicast by destination and add the 41 territories missing from the catalog.
+- [x] Skip address families the provider does not list, with a warning.
+- [x] Add confirmation, rollback, SSH lockout protection, management list, port scope and removal.
+- [x] Listen on localhost by default, return JSON 404s and compress API responses.
+- [x] Prune old snapshots, warn about stale data and provide systemd units.
+- [x] Test between two connected namespaces instead of over loopback.
+- [ ] Filter forwarded traffic, including published container ports.
+- [ ] Pass hosted CI.
+
 ## Validation before a direct push to main
 
 Run the baseline checks on the exact revision being pushed, using the
@@ -130,10 +143,14 @@ passes. CI repeats the baseline on push.
 
 ```sh
 bun install --frozen-lockfile &&
+  bun audit &&
+  bun run lint &&
   bun run typecheck &&
+  bun run test &&
   bun run build &&
-  bun run smoke &&
-  bun run smoke:dev
+  bun run smoke --browser &&
+  bun run smoke:dev &&
+  bun run firewall
 ```
 
 ## Release gate
