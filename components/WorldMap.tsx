@@ -27,7 +27,7 @@ const isoNumericToAlpha2: { [key: string]: string } = {
   "706": "SO", "710": "ZA", "728": "SS", "724": "ES", "144": "LK", "729": "SD", "740": "SR", "748": "SZ", "752": "SE", "756": "CH",
   "760": "SY", "762": "TJ", "764": "TH", "626": "TL", "768": "TG", "780": "TT", "788": "TN", "792": "TR", "795": "TM", "800": "UG",
   "804": "UA", "784": "AE", "826": "GB", "834": "TZ", "840": "US", "858": "UY", "860": "UZ", "548": "VU", "862": "VE", "704": "VN",
-  "732": "EH", "887": "YE", "894": "ZM", "716": "ZW"
+  "732": "EH", "887": "YE", "894": "ZM", "716": "ZW", "238": "FK", "304": "GL", "630": "PR"
 };
 
 const WorldMap: React.FC<Props> = ({ selectedCountries, onToggleCountry }) => {

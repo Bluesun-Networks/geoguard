@@ -32,7 +32,7 @@ const Generator: React.FC = () => {
       const countries = JSON.parse(getCookie('geoguard_countries') || '[]');
       if (!Array.isArray(countries) || !countries.every(code => [...COUNTRIES,...SPECIAL_RANGES].some(r => r.code === code))
         || !Object.values(FirewallType).includes(saved.firewallType)
-        || !Object.values(RuleAction).includes(saved.action)
+        || !Object.values(RuleAction).includes(saved.action = saved.action === 'DROP' ? RuleAction.BLOCK : saved.action)
         || typeof saved.includeIpSet !== 'boolean' || typeof saved.includeIpv6 !== 'boolean') return defaults;
       return {...defaults, countries: [...new Set<string>(countries)], firewallType: saved.firewallType,
         action: saved.action, includeIpSet: saved.includeIpSet, includeIpv6: saved.includeIpv6};
@@ -173,7 +173,7 @@ const Generator: React.FC = () => {
               <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Action</label>
               <div className="flex bg-slate-800 rounded-lg p-1">
                 <button onClick={() => setConfig({ ...config, action: RuleAction.BLOCK })} className={`flex-1 py-1.5 rounded text-[10px] font-bold transition-all ${config.action === RuleAction.BLOCK ? 'bg-red-600 text-white shadow-lg' : 'text-slate-400'}`}>BLOCK</button>
-                <button onClick={() => setConfig({ ...config, action: RuleAction.ALLOW })} className={`flex-1 py-1.5 rounded text-[10px] font-bold transition-all ${config.action === RuleAction.ALLOW ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400'}`}>ALLOW</button>
+                <button onClick={() => setConfig({ ...config, action: RuleAction.ALLOW_ONLY, includeIpv6: true })} className={`flex-1 py-1.5 rounded text-[10px] font-bold transition-all ${config.action === RuleAction.ALLOW_ONLY ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400'}`}>ALLOW ONLY</button>
               </div>
             </div>
           </div>
@@ -194,11 +194,11 @@ const Generator: React.FC = () => {
                 </button>
               </div>)}
               <p className="text-xs text-slate-300">
-                {config.firewallType === FirewallType.IPTABLES && !config.includeIpv6 &&
-                  'IPv4 only. Existing IPv6 rules remain in effect. '}
-                {config.action === RuleAction.ALLOW
-                  ? 'ALLOW accepts matching sources. Other sources keep existing rules. Later nftables chains can still drop packets.'
-                  : 'BLOCK drops matching inbound traffic, including management connections.'}
+                {config.action === RuleAction.ALLOW_ONLY
+                  ? 'Drops new inbound traffic from everywhere except the selected regions. Include your own network. '
+                  : 'Drops new inbound traffic from the selected regions. '}
+                Replies to outbound connections still work, and permitted traffic must still pass your other rules.
+                {!config.includeIpv6 && ' IPv6 traffic is not filtered.'}
               </p>
 
               <div className="flex items-center justify-between">
@@ -255,6 +255,11 @@ const Generator: React.FC = () => {
           {result?.dataset && <p className="text-xs text-slate-300 break-all">
             {result.dataset.provider} · Revision {result.dataset.revision} · Retrieved {result.dataset.retrieved}
           </p>}
+          {result && result.warnings.length > 0 && (
+            <ul role="alert" className="text-xs text-amber-300 bg-amber-950/40 border border-amber-800/60 rounded-xl p-4 space-y-1">
+              {result.warnings.map(warning => <li key={warning}>{warning}</li>)}
+            </ul>
+          )}
           {result ? (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col h-[600px] animate-in slide-in-from-bottom-4 duration-500">
               <div className="flex bg-slate-800/50 border-b border-slate-800 p-1">

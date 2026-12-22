@@ -80,7 +80,7 @@ export async function runSystemDiagnostics() {
       const { script, ruleset } = await preview;
       if (
         ruleset[0].cidrs.join(",") !== "127.0.0.0/8,::1/128" ||
-        !ruleset[0].cidrs.every((c) => script.includes(` -s ${c} -j DROP`))
+        !ruleset[0].cidrs.every((c) => script.includes(`\n${c}\n`))
       )
         throw new Error("Unexpected loopback policy");
       return "Both loopback networks verified.";

@@ -4,8 +4,8 @@ export enum FirewallType {
 }
 
 export enum RuleAction {
-  ALLOW = "ACCEPT",
-  BLOCK = "DROP",
+  ALLOW_ONLY = "ALLOW_ONLY",
+  BLOCK = "BLOCK",
 }
 
 export interface Country {
@@ -19,6 +19,7 @@ export interface SpecialRange {
   code: string;
   cidrs: string[];
   ipv6Cidrs?: string[];
+  match?: "destination";
 }
 
 export interface GeneratorConfig {
@@ -31,6 +32,7 @@ export interface GeneratorConfig {
 
 export interface RuleOutput {
   dataset: { provider: string; revision: string; retrieved: string } | null;
+  warnings: string[];
   script: string;
   ruleset: { region: string; cidrs: string[] }[];
 }

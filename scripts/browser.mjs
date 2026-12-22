@@ -38,6 +38,15 @@ export async function browserSmoke(base) {
     await page.getByText("Inspect Data", { exact: true }).click();
     await page.getByText("192.0.2.0/24", { exact: true }).waitFor();
     assert.ok(await generate.evaluate((button) => getComputedStyle(button).borderRadius !== "0px"));
+    await page.getByRole("button", { name: "ALLOW ONLY" }).click();
+    await page.getByRole("button", { name: "Hong Kong" }).waitFor();
+    await page.locator('path[aria-label="US"]').dispatchEvent("click");
+    await page.getByRole("button", { name: /RFC 1918/ }).click();
+    await generate.click();
+    await page
+      .getByRole("alert")
+      .getByText(/No IPv6 ranges are selected/)
+      .waitFor();
     const input = page.getByPlaceholder(/Enter IP/);
     await page.route("https://ipapi.co/**", (route) =>
       route.fulfill({

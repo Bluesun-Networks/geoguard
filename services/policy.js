@@ -23,11 +23,17 @@ export function parseRequest(body) {
     ("country" in body && "countries" in body)
   )
     throw new PolicyError("Expected a JSON object with supported policy fields.");
-  const { type = "iptables", action = "BLOCK", use_ipv6 = false, use_ipset = true } = body;
+  const { type = "iptables", use_ipset = true } = body;
+  if (["ALLOW", "ACCEPT"].includes(body.action))
+    throw new PolicyError(
+      "ALLOW was removed. Use ALLOW_ONLY to drop everything except the selected regions, or BLOCK.",
+    );
+  const action = body.action === undefined || body.action === "DROP" ? "BLOCK" : body.action;
+  // An allowlist that ignores IPv6 leaves the host open, so that needs an explicit request.
+  const { use_ipv6 = action === "ALLOW_ONLY" } = body;
   if (!["iptables", "nftables"].includes(type))
     throw new PolicyError("Choose iptables or nftables.");
-  if (!["BLOCK", "DROP", "ACCEPT", "ALLOW"].includes(action))
-    throw new PolicyError("Unknown action.");
+  if (!["BLOCK", "ALLOW_ONLY"].includes(action)) throw new PolicyError("Unknown action.");
   if (typeof use_ipv6 !== "boolean" || typeof use_ipset !== "boolean")
     throw new PolicyError("Flags must be booleans.");
   const selected =
@@ -46,7 +52,7 @@ export function parseRequest(body) {
   return {
     countries: [...new Set(countries)],
     type,
-    action: ["DROP", "BLOCK"].includes(action) ? "DROP" : "ACCEPT",
+    action,
     use_ipv6,
     use_ipset,
   };
@@ -81,6 +87,8 @@ export function prefixes(text, family, region) {
 export async function policy(body, root = process.env.GEOGUARD_DATA_DIR || "ipblocks") {
   const config = parseRequest(body);
   let dataset = null;
+  let coverage = {};
+  const warnings = [];
   if (config.countries.some((code) => COUNTRIES.some((r) => r.code === code))) {
     let snapshot;
     try {
@@ -91,9 +99,9 @@ export async function policy(body, root = process.env.GEOGUARD_DATA_DIR || "ipbl
     if (snapshot) {
       root = join(root, snapshot);
       try {
-        const { provider, revision, retrieved } = JSON.parse(
-          await readFile(join(root, "manifest.json"), "utf8"),
-        );
+        const manifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"));
+        const { provider, revision, retrieved } = manifest;
+        coverage = manifest.coverage ?? {};
         dataset = { provider, revision, retrieved };
       } catch {
         throw new PolicyError("Missing or invalid snapshot manifest.", 422);
@@ -101,32 +109,58 @@ export async function policy(body, root = process.env.GEOGUARD_DATA_DIR || "ipbl
     } else dataset = { provider: "Local files", revision: "unknown", retrieved: "unknown" };
   }
   const ruleset = [];
+  const families = config.use_ipv6 ? [4, 6] : [4];
+  const groups = families.map((family) => ({ family, sources: [], destinations: [] }));
+  const uncovered = { 4: [], 6: [] };
   for (const region of config.countries) {
     const special = SPECIAL_RANGES.find((r) => r.code === region);
     const cidrs = [];
-    for (const family of config.use_ipv6 ? [4, 6] : [4]) {
-      if (special) {
-        cidrs.push(...(family === 4 ? special.cidrs : special.ipv6Cidrs || []));
-        continue;
+    for (const group of groups) {
+      const { family } = group;
+      let found;
+      if (special) found = family === 4 ? special.cidrs : special.ipv6Cidrs || [];
+      else {
+        const code = region.toLowerCase();
+        const covered = coverage[`ipv${family}`];
+        if (Array.isArray(covered) && !covered.includes(code)) {
+          uncovered[family].push(region);
+          continue;
+        }
+        let data;
+        try {
+          data = await readFile(join(root, `ipv${family}`, `${code}.cidr`), "utf8");
+        } catch {
+          throw new PolicyError(
+            `Cannot read IPv${family} data for ${region}. Check GEOGUARD_DATA_DIR or run ./process.sh.`,
+            422,
+          );
+        }
+        found = prefixes(data, family, region);
       }
-      let data;
-      try {
-        data = await readFile(join(root, `ipv${family}`, `${region.toLowerCase()}.cidr`), "utf8");
-      } catch {
-        throw new PolicyError(
-          `Cannot read IPv${family} data for ${region}. Check GEOGUARD_DATA_DIR or run ./process.sh.`,
-          422,
-        );
-      }
-      cidrs.push(...prefixes(data, family, region));
+      for (const cidr of found) cidrs.push(cidr);
+      const target = special?.match === "destination" ? group.destinations : group.sources;
+      for (const cidr of found) target.push(cidr);
     }
-    ruleset.push({ region, cidrs });
+    if (!cidrs.length)
+      throw new PolicyError(`No data for ${region} in the requested address families.`, 422);
+    ruleset.push({ region, cidrs, ...(special?.match && { match: special.match }) });
   }
-  return {
-    dataset,
-    ruleset,
-    script: render(config, [...new Set(ruleset.flatMap((r) => r.cidrs))]),
-  };
+  for (const { family } of groups)
+    if (uncovered[family].length)
+      warnings.push(
+        `No IPv${family} ranges are registered for ${uncovered[family].join(", ")}. Skipped for IPv${family}.`,
+      );
+  if (config.action === "ALLOW_ONLY") {
+    if (!config.use_ipv6)
+      warnings.push("IPv6 traffic is not filtered, so this allowlist covers IPv4 only.");
+    for (const { family, sources, destinations } of groups)
+      if (!sources.length && !destinations.length)
+        warnings.push(
+          `No IPv${family} ranges are selected. All new inbound IPv${family} is dropped.`,
+        );
+  }
+  for (const group of groups) group.sources = [...new Set(group.sources)];
+  return { dataset, warnings, ruleset, script: render(config, groups, warnings) };
 }
 
 export async function api(req, res, next) {
