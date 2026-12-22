@@ -6,12 +6,61 @@ import { COUNTRIES, SPECIAL_RANGES } from "../constants.ts";
 import { render } from "./render.js";
 
 const codes = new Set([...COUNTRIES, ...SPECIAL_RANGES].map((r) => r.code));
-const fields = new Set(["country", "countries", "type", "action", "use_ipv6", "use_ipset"]);
+const fields = new Set([
+  "country",
+  "countries",
+  "type",
+  "action",
+  "use_ipv6",
+  "use_ipset",
+  "ports",
+  "management",
+]);
+const MAX_PORTS = 32;
+const MAX_MANAGEMENT = 64;
+// iptables-restore exceeds kernel message limits at larger sizes, and rules are matched linearly.
+const MAX_DIRECT_RULES = 50000;
+const STALE_DAYS = 30;
+
 export class PolicyError extends Error {
   constructor(message, status = 400) {
     super(message);
     this.status = status;
   }
+}
+
+function parsePorts(ports) {
+  const invalid = `Ports must be a list of at most ${MAX_PORTS} entries such as tcp/22 or udp/6000-6010.`;
+  if (!Array.isArray(ports) || ports.length > MAX_PORTS) throw new PolicyError(invalid);
+  return [...new Set(ports)].map((entry) => {
+    const match =
+      typeof entry === "string" &&
+      !entry.includes("\n") &&
+      /^(tcp|udp)\/([1-9]\d{0,4})(?:-([1-9]\d{0,4}))?$/.exec(entry);
+    if (!match) throw new PolicyError(invalid);
+    const from = Number(match[2]);
+    const to = Number(match[3] ?? match[2]);
+    if (from > to || to > 65535) throw new PolicyError(invalid);
+    return { protocol: match[1], from, to };
+  });
+}
+
+function parseManagement(management) {
+  const invalid = `Management must be a list of at most ${MAX_MANAGEMENT} IP addresses or networks without host bits.`;
+  if (!Array.isArray(management) || management.length > MAX_MANAGEMENT)
+    throw new PolicyError(invalid);
+  const networks = management.map((entry) => {
+    if (typeof entry !== "string" || !/^[0-9a-f.:/]+$/i.test(entry) || entry.includes("\n"))
+      throw new PolicyError(invalid);
+    const family = entry.includes(":") ? 6 : 4;
+    try {
+      const cidr = entry.includes("/") ? entry : `${entry}/${family === 4 ? 32 : 128}`;
+      return prefixes(cidr, family, "management")[0];
+    } catch {
+      throw new PolicyError(invalid);
+    }
+  });
+  return [...new Set(networks)];
 }
 
 export function parseRequest(body) {
@@ -55,6 +104,8 @@ export function parseRequest(body) {
     action,
     use_ipv6,
     use_ipset,
+    ports: parsePorts(body.ports ?? []),
+    management: parseManagement(body.management ?? []),
   };
 }
 
@@ -103,6 +154,9 @@ export async function policy(body, root = process.env.GEOGUARD_DATA_DIR || "ipbl
         const { provider, revision, retrieved } = manifest;
         coverage = manifest.coverage ?? {};
         dataset = { provider, revision, retrieved };
+        const days = Math.floor((Date.now() - Date.parse(retrieved)) / 864e5);
+        if (days > STALE_DAYS)
+          warnings.push(`The country data is ${days} days old. Run ./process.sh to refresh it.`);
       } catch {
         throw new PolicyError("Missing or invalid snapshot manifest.", 422);
       }
@@ -110,7 +164,12 @@ export async function policy(body, root = process.env.GEOGUARD_DATA_DIR || "ipbl
   }
   const ruleset = [];
   const families = config.use_ipv6 ? [4, 6] : [4];
-  const groups = families.map((family) => ({ family, sources: [], destinations: [] }));
+  const groups = families.map((family) => ({
+    family,
+    sources: [],
+    destinations: [],
+    management: config.management.filter((c) => c.includes(":") === (family === 6)),
+  }));
   const uncovered = { 4: [], 6: [] };
   for (const region of config.countries) {
     const special = SPECIAL_RANGES.find((r) => r.code === region);
@@ -160,6 +219,15 @@ export async function policy(body, root = process.env.GEOGUARD_DATA_DIR || "ipbl
         );
   }
   for (const group of groups) group.sources = [...new Set(group.sources)];
+  if (
+    config.type === "iptables" &&
+    !config.use_ipset &&
+    groups.some((g) => g.sources.length > MAX_DIRECT_RULES)
+  )
+    throw new PolicyError(
+      `This selection needs more than ${MAX_DIRECT_RULES} iptables rules. Enable ipset or use nftables.`,
+      422,
+    );
   return { dataset, warnings, ruleset, script: render(config, groups, warnings) };
 }
 

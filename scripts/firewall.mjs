@@ -32,8 +32,13 @@ expect() { # expect pass|drop "description" command...
 }
 reach() { ping -W1 -c1 "$@"; }
 from() { peer ping -W1 -c1 -I "$1" "$2"; }
+connect() { peer timeout 1 bash -c "exec 3<>/dev/tcp/10.9.0.1/$1"; }
+answer() { # answer "text" script: run on a terminal, as an administrator would
+  (sleep 1; echo "$1"; sleep 4) | GEOGUARD_CONFIRM_SECONDS=2 script -qec "bash $2" /dev/null
+}
+ssh_from() { SSH_CONNECTION="$1 5000 10.9.0.1 22" bash "$2" --yes \${3-}; }
 rediscover() { ip -6 neigh flush dev v0; peer ip -6 neigh flush dev v1; }
-apply() { bash "$1.sh" \${2-} >"$1.log" 2>&1 || { cat "$1.log"; echo "  FAILED: apply $1"; failed=1; }; }
+apply() { bash "$1.sh" --yes >"$1.log" 2>&1 || { cat "$1.log"; echo "  FAILED: apply $1"; failed=1; }; }
 for _ in {1..50}; do from 2001:db8:9::2 2001:db8:9::1 >/dev/null 2>&1 && break; sleep 0.1; done
 `;
 
@@ -51,6 +56,7 @@ try {
         const { script } = await policy({ use_ipv6: true, ...engine, ...request });
         writeFileSync(join(root, `${file}.sh`), script);
         writeFileSync(join(root, `${file}-broken.sh`), script.replace("10.0.0.0/8", "bad/8"));
+        writeFileSync(join(root, `${file}-broken6.sh`), script.replace(/^fe80::\/10$/m, "bad/10"));
       }
       try {
         execFileSync(
@@ -114,13 +120,83 @@ expect pass "IPv6 neighbor discovery" from 2001:db8:9::2 2001:db8:9::1`,
       "failed and narrower replacements",
       { block, only, v4: { ...only, use_ipv6: false } },
       `apply only
-expect drop "broken script" bash block-broken.sh
+expect drop "broken script" bash block-broken.sh --yes
 expect drop "previous policy kept" from 198.51.100.2 198.51.100.1
 expect pass "previous policy kept for listed source" from 10.9.0.2 10.9.0.1
 apply v4
 expect pass "IPv4-only policy removes IPv6 rules" from 2001:db8:9::2 2001:db8:9::1
 apply block
 expect drop "replacement applied" from 10.9.0.2 10.9.0.1`,
+    );
+    await scenario(
+      "confirmation and rollback",
+      { block, only },
+      `expect drop "refuses without a terminal" setsid bash only.sh
+expect pass "nothing applied" from 198.51.100.2 198.51.100.1
+expect drop "unconfirmed first policy" answer no only.sh
+expect pass "first policy rolled back" from 198.51.100.2 198.51.100.1
+apply block
+answer "" only.sh >/dev/null 2>&1
+expect pass "timeout restores unlisted source" from 198.51.100.2 198.51.100.1
+expect drop "timeout restores previous policy" from 10.9.0.2 10.9.0.1
+(sleep 5) | GEOGUARD_CONFIRM_SECONDS=30 script -qec "bash only.sh" /dev/null >/dev/null 2>&1 &
+sleep 2
+expect drop "pending policy is active" from 198.51.100.2 198.51.100.1
+pkill -9 -o -f "^bash only.sh"
+sleep 3
+expect pass "killed script is rolled back" from 198.51.100.2 198.51.100.1
+expect drop "killed script restores previous policy" from 10.9.0.2 10.9.0.1
+answer keep only.sh >/dev/null 2>&1
+sleep 3
+expect drop "confirmed policy stays" from 198.51.100.2 198.51.100.1
+expect drop "no state left behind" compgen -G "/run/geoguard.*/"`,
+    );
+    await scenario(
+      "failure in the second address family",
+      { block, both: { countries: ["RFC1918", "LINKLOCAL"], action: "ALLOW_ONLY" } },
+      `apply block
+expect drop "broken IPv6 list" bash both-broken6.sh --yes
+expect pass "IPv4 restored for unlisted source" from 198.51.100.2 198.51.100.1
+expect drop "IPv4 restored for listed source" from 10.9.0.2 10.9.0.1`,
+    );
+    await scenario(
+      "management list and lockout check",
+      {
+        block,
+        only,
+        managed: { ...only, management: ["198.51.100.2", "2001:db8:9::/64"] },
+        web: { ...only, ports: ["tcp/443"] },
+      },
+      `expect drop "blocked SSH client" ssh_from 10.9.0.2 block.sh
+expect drop "unlisted SSH client" ssh_from 198.51.100.2 only.sh
+expect drop "unlisted IPv6 SSH client" ssh_from 2001:db8:9::2 only.sh
+expect pass "nothing applied" from 198.51.100.2 198.51.100.1
+expect pass "unlisted SSH client on another port" ssh_from 198.51.100.2 web.sh
+expect pass "listed SSH client" ssh_from 10.9.0.2 only.sh
+expect pass "override" ssh_from 198.51.100.2 only.sh --allow-lockout
+expect pass "managed SSH client" ssh_from 198.51.100.2 managed.sh
+expect pass "managed IPv6 SSH client" ssh_from 2001:db8:9::2 managed.sh
+expect pass "managed source" from 198.51.100.2 198.51.100.1
+expect pass "managed IPv6 source" from 2001:db8:9::2 2001:db8:9::1`,
+    );
+    await scenario(
+      "ports and removal",
+      { ports: { ...block, ports: ["tcp/22", "tcp/8000-8100", "udp/53"] } },
+      `${process.execPath} -e 'for (const p of [22, 443, 8050]) require("net").createServer().listen(p)' & listener=$!
+sleep 1
+expect pass "port 22 before" connect 22
+apply ports
+expect drop "listed port" connect 22
+expect drop "listed range" connect 8050
+expect pass "other port" connect 443
+expect pass "ping" from 10.9.0.2 10.9.0.1
+expect pass "remove" bash ports.sh --remove
+expect pass "remove twice" bash ports.sh --remove
+expect pass "port 22 after removal" connect 22
+expect drop "no chains left" bash -c 'iptables -S | grep GEOGUARD'
+expect drop "no table left" nft list table inet geoguard
+expect drop "no sets left" bash -c 'ipset list -n | grep gg'
+kill $listener`,
     );
   }
 } finally {

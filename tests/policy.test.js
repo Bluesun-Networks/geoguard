@@ -111,3 +111,58 @@ test("a region without any data in the requested families stops generation", asy
   const root = await snapshot(t, {}, { ipv4: [], ipv6: ["kp"] });
   await assert.rejects(policy({ countries: ["KP"] }, root), /No data for KP/);
 });
+
+test("ports are normalized and unsafe values rejected", () => {
+  assert.deepEqual(parseRequest({ ...request, ports: ["tcp/22", "tcp/22", "udp/60-70"] }).ports, [
+    { protocol: "tcp", from: 22, to: 22 },
+    { protocol: "udp", from: 60, to: 70 },
+  ]);
+  for (const ports of [
+    "tcp/22",
+    ["22"],
+    ["icmp/1"],
+    ["tcp/0"],
+    ["tcp/65536"],
+    ["tcp/90-80"],
+    ["tcp/22;id"],
+    ["tcp/22\n"],
+    [22],
+    Array.from({ length: 33 }, (_, i) => `tcp/${i + 1}`),
+  ])
+    assert.throws(() => parseRequest({ ...request, ports }), /[Pp]ort/);
+});
+test("management networks are normalized and unsafe values rejected", () => {
+  const management = ["192.0.2.1", "2001:DB8::1", "10.0.0.0/8"];
+  assert.deepEqual(parseRequest({ ...request, management }).management, [
+    "192.0.2.1/32",
+    "2001:db8::1/128",
+    "10.0.0.0/8",
+  ]);
+  for (const bad of [
+    "192.0.2.1",
+    ["host.example"],
+    ["0.0.0.0/0"],
+    ["10.0.0.1/8"],
+    ["192.0.2.1\n"],
+    ["#192.0.2.1"],
+    [""],
+    [1],
+    Array(65).fill("192.0.2.1"),
+  ])
+    assert.throws(() => parseRequest({ ...request, management: bad }), /[Mm]anagement/);
+});
+test("old datasets produce a warning", async (t) => {
+  const old = new Date(Date.now() - 45 * 864e5).toISOString();
+  const root = await snapshot(t, partial, { ipv4: ["kp"], ipv6: [] }, old);
+  assert.match((await policy({ countries: ["KP"] }, root)).warnings.join(), /45 days old/);
+});
+test("direct iptables rules are limited to a workable count", async (t) => {
+  const many = Array.from(
+    { length: 50001 },
+    (_, i) => `10.${i >> 16}.${(i >> 8) & 255}.${i & 255}/32`,
+  );
+  const files = { "ipv4/us.cidr": many.join("\n") };
+  const root = await snapshot(t, files, { ipv4: ["us"], ipv6: [] });
+  await assert.rejects(policy({ countries: ["US"], use_ipset: false }, root), /Enable ipset/);
+  await policy({ countries: ["US"], use_ipset: false, type: "nftables" }, root);
+});
