@@ -16,6 +16,8 @@ Open http://127.0.0.1:5173. Built-in ranges work without importing data. The opt
 
 For production run `bun run build` then `bun run start`. Keep the server, services, constants, dependencies, data and dist directory together. Node listens on 127.0.0.1 port 3000 by default. Set `HOST` and `PORT` to change that. In a container, set `HOST=0.0.0.0`. Run unprivileged behind a TLS reverse proxy with access and request limits. The API has no built-in authentication. Large requests can be expensive.
 
+For the public site, follow the [Nautilus deployment and rollback runbook](deploy/nautilus.md). Pushing to main runs CI only.
+
 ## Data refresh
 
 Run `./process.sh` again to publish a new snapshot. Export `GEOGUARD_DATA_DIR` before import and startup to override the default `ipblocks`. The importer also accepts the legacy destination variable `DEST_DIR`. Use an absolute path for services with different working directories.
