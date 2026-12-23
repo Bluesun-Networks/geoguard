@@ -17,22 +17,33 @@ export const lookupIpLocation = async (ip: string) => {
   if (!isIpv4 && !isIpv6) {
     throw new Error("Enter a single valid IP address with no extra text.");
   }
-  try {
-    const res = await fetch(`https://ipapi.co/${ip}/json/`, { signal: AbortSignal.timeout(8000) });
-    if (res.status === 429) throw new Error("IP lookup rate limit reached. Try again later.");
-    if (!res.ok) throw new Error(`Registry error: ${res.status}`);
-    const data = await res.json();
-    if (data.error) throw new Error(data.reason || "IP not found.");
-    return {
-      city: data.city || "Unknown",
-      country: data.country_name || "Unknown",
-      code: data.country_code || "??",
-      region: data.region || "Unknown",
-      isp: data.org || "Unknown",
-    };
-  } catch (e) {
-    throw new Error(e instanceof Error ? e.message : "Geo-IP lookup failed.");
+  let throttled = false;
+  let timedOut = false;
+  for (const url of [`https://ipapi.co/${ip}/json/`, `https://api.ipquery.io/${ip}`]) {
+    const signal = AbortSignal.timeout(4000);
+    try {
+      const res = await fetch(url, { signal, referrerPolicy: "no-referrer" });
+      throttled ||= res.status === 429;
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (data.error || !(data.country_name || data.location?.country)) continue;
+      const location = data.location ?? data;
+      const field = (value: unknown, fallback = "Unknown") =>
+        typeof value === "string" && value.trim() ? value : fallback;
+      return {
+        city: field(location.city),
+        country: field(location.country_name ?? location.country),
+        code: field(location.country_code, "??"),
+        region: field(location.region ?? location.state),
+        isp: field(data.org ?? data.isp?.isp ?? data.isp?.org),
+      };
+    } catch {
+      timedOut ||= signal.aborted;
+    }
   }
+  if (throttled) throw new Error("IP lookup rate limit reached. Try again later.");
+  if (timedOut) throw new Error("IP lookup timed out. Try again later.");
+  throw new Error("Could not locate this IP. Check the public address or try again later.");
 };
 
 const entries = (text: string) => text.split(/[\s,]+/).filter(Boolean);

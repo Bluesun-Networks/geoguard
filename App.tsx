@@ -123,7 +123,7 @@ const App: React.FC = () => {
                     </div>
                   )}
                   {!lookupResult && !lookupLoading && (
-                    <p className="text-[11px] text-slate-600 italic">Global registry lookup. Results may vary by provider.</p>
+                    <p className="text-[11px] text-slate-600 italic">Queries ipapi.co, then IPQuery if needed. Locations are approximate.</p>
                   )}
                 </div>
               </div>

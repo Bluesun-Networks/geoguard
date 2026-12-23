@@ -12,7 +12,7 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Open http://127.0.0.1:5173. Built-in ranges work without importing data. The optional IP lookup sends the address to ipapi.co over HTTPS. Diagnostics use 8.8.8.8 for that check. Lookup failures do not affect generation.
+Open http://127.0.0.1:5173. Built-in ranges work without importing data. The optional IP lookup sends the address over HTTPS to ipapi.co and, if that fails, to api.ipquery.io. Each attempt has a four-second timeout. Diagnostics use 8.8.8.8 for that check. Lookup failures do not affect generation.
 
 For production run `bun run build` then `bun run start`. Keep the server, services, constants, dependencies, data and dist directory together. Node listens on 127.0.0.1 port 3000 by default. Set `HOST` and `PORT` to change that. In a container, set `HOST=0.0.0.0`. Run unprivileged behind a TLS reverse proxy with access and request limits. The API has no built-in authentication. Large requests can be expensive.
 
@@ -93,4 +93,4 @@ bun run firewall
 bun audit
 ```
 
-Browser checks use Chromium at /usr/bin/chromium or the path in CHROMIUM. They mock ipapi.co. Real smoke requires imported Andorra data. Firewall checks require Linux network namespaces, iproute2, ping, iptables, ipset and nftables. They run between two connected namespaces, take about three minutes, and fail if namespace creation fails. See [release notes](RELEASE.md) for the tested configuration.
+Browser checks use Chromium at /usr/bin/chromium or the path in CHROMIUM. They mock both lookup providers. Real smoke requires imported Andorra data. Firewall checks require Linux network namespaces, iproute2, ping, iptables, ipset and nftables. They run between two connected namespaces, take about three minutes, and fail if namespace creation fails. See [release notes](RELEASE.md) for the tested configuration.

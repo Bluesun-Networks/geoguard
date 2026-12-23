@@ -70,10 +70,34 @@ export async function browserSmoke(base) {
         json: { city: "Test City", country_name: "Test Country", org: "Test ISP" },
       }),
     );
+    const fallbackRequests = [];
+    await page.route("https://api.ipquery.io/**", (route) => {
+      fallbackRequests.push(route.request().url());
+      return route.fulfill({
+        json: {
+          location: { city: "Backup City", country: "Canada", country_code: "CA", state: "Ontario" },
+          isp: { isp: "Backup ISP" },
+        },
+      });
+    });
     await input.fill(" 2001:db8::1 ");
     await input.press("Enter");
     await page.getByText("Test ISP").waitFor();
+    assert.equal(fallbackRequests.length, 0);
     await page.route("https://ipapi.co/**", (route) => route.fulfill({ status: 429 }));
+    await input.fill("8.8.8.8");
+    await input.press("Enter");
+    await page.getByText("Backup ISP").waitFor();
+    await page.getByText("Backup City, Canada (CA)").waitFor();
+    await page.route("https://ipapi.co/**", (route) => route.abort(), { times: 1 });
+    await input.fill("2001:db8::2");
+    await Promise.all([page.waitForRequest("https://api.ipquery.io/2001:db8::2"), input.press("Enter")]);
+    await page.getByText("Backup ISP").waitFor();
+    assert.deepEqual(fallbackRequests, [
+      "https://api.ipquery.io/8.8.8.8",
+      "https://api.ipquery.io/2001:db8::2",
+    ]);
+    await page.route("https://api.ipquery.io/**", (route) => route.abort());
     for (const [address, expected] of [
       ["999.1.1.1", /valid IP/],
       ["8.8.8.8", /rate limit/],
